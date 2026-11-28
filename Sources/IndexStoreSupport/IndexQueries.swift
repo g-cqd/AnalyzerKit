@@ -1,6 +1,7 @@
 #if canImport(IndexStoreDB)
     public import IndexStoreDB
     import SourceCorpus
+    import Synchronization
 
     #if canImport(FoundationEssentials)
         internal import FoundationEssentials
@@ -55,8 +56,8 @@
         }
 
         public let database: IndexStoreDB
-        private let lock = NSLock()
-        private var spellings: [String: String] = [:]
+        /// Each recorded spelling of a path, canonical.
+        private let spellings = Mutex<[String: String]>([:])
 
         public init(database: IndexStoreDB) {
             self.database = database
@@ -178,12 +179,12 @@
         }
 
         private func canonicalPath(_ recorded: String) -> String {
-            lock.lock()
-            defer { lock.unlock() }
-            if let known = spellings[recorded] { return known }
-            let path = SourcePath.canonical(recorded)
-            spellings[recorded] = path
-            return path
+            spellings.withLock { spellings in
+                if let known = spellings[recorded] { return known }
+                let path = SourcePath.canonical(recorded)
+                spellings[recorded] = path
+                return path
+            }
         }
     }
 #endif
