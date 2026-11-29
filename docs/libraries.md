@@ -147,6 +147,25 @@ Closures and nested functions are steps of the function that contains them, not 
 
 Fold the tree's operators first for an assignment to read as a write.
 
+## Composing an analyzer
+
+What the family's tools take from analyzerkit, in the order a run uses it (fcheck's `fcheck check` and arcleak's
+`arcleak obligations` are the shortest complete examples):
+
+1. **Command line.** An `AsyncParsableCommand` with `@OptionGroup` of `InputOptions`, `OutputOptions`, `RuleOptions` and
+   `CacheOptions` (`AnalyzerCLI`): the shared flags, their deprecations, and `ExitStatus` for every way the run ends.
+2. **Configuration.** `SharedConfiguration.resolve` with the tool's `SharedConfiguration.Tool` (its file name and keys),
+   then the tool's own `Decodable` on the merged JSON; a failure is exit 78.
+3. **Corpus.** `ProjectLayout.discover` and `ProjectClassification.load` (`ProjectModel`) for regions, platforms and
+   targets; `CorpusScanner.scan` (`CorpusScan`) to read, fingerprint and cache each file's facts in a `FactsCache`.
+4. **Analysis.** The tool's own rules over swift-syntax, with `ControlFlow` for path analysis and `Suppression` for its
+   comment directives.
+5. **Report.** `ReportScope` for `--only`, `FindingBaseline` for `--baseline`, and `ToolReport` to render xcode, JSON
+   or SARIF with the shared envelope; `RunOutcome` decides the exit status.
+
+A tool that follows these steps gets the shared contract ([analyzer contract](analyzer-contract.md)) without code of its
+own for it, and swift-ci can run it from its tool lock.
+
 ## Notes on `ReportScope` and `ReportSchema`
 
 `ReportScope` holds canonical paths. The caller injects the canonicalizer that spells entries the way its findings' paths are
