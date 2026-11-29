@@ -18,8 +18,9 @@ public struct TestTargetCoverage: Sendable, Equatable {
 /// The nodes from which a source is reachable: start from the sources and add, round after round, every node with an
 /// edge into the set, until a round adds nothing.
 ///
-/// The closure Litmus's `proofs/Litmus/Covering.lean` proves exact (`close_exact`): it holds a node if and only if a
-/// source is reachable from it, and more edges never make it smaller (`covers_mono`).
+/// The function `Covering.close` of Litmus's `proofs/Litmus/Covering.lean`, round for round: proved exact there
+/// (`Covering.close_exact`: it holds a node if and only if a source is reachable from it), and monotone in the edges
+/// (`Covering.covers_mono`). Litmus's `ProofVectorTests` checks this function against the Lean one on generated graphs.
 public enum ReverseClosure {
     /// `edges` are `(a, b)` when `a` depends on `b`.
     public static func close<Node: Hashable>(edges: [(Node, Node)], sources: some Sequence<Node>) -> Set<Node> {
@@ -67,7 +68,8 @@ extension ProjectClassification {
         return TestTargetCoverage(targets: closed.filter(\.isTest).sorted(), incomplete: incomplete)
     }
 
-    /// The dependency graph: `(a, b)` when running `a` can execute `b`'s code.
+    /// The dependency graph: `(a, b)` when running `a` can execute `b`'s code. Where the project does not say, edges are
+    /// added, never left out: by `Covering.covers_mono`, that keeps every test target that can run the code.
     ///
     /// - A package target depends on the targets its `dependencies:` name in its package; on every target of its
     ///   package but its test targets when they are not literal (nothing depends on a test target).
