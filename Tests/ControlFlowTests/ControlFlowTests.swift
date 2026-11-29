@@ -1,7 +1,8 @@
-import ControlFlow
 import SwiftParser
 import SwiftSyntax
 import Testing
+
+@testable import ControlFlow
 
 /// The graph of the first function in `source`, with the lines of its body counted from 1 at the `func` line.
 private func graph(_ source: String) -> ControlFlowGraph {
@@ -267,5 +268,48 @@ extension ControlFlowGraph {
         finder.walk(tree)
         let graph = ControlFlowGraph.build(statements: finder.statements!, converter: converter)
         #expect(graph.lines(to: .returned) == [3, 4])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func `a try inside a defer body does not re-run the defer it is in`() {
+        // swift-nio's tests: the graph of this function grew without bound, taking every tool with it.
+        let built = graph(
+            """
+            func f() throws {
+                let handle = open()
+                defer {
+                    XCTAssertNoThrow(_ = try handle.take())
+                }
+                defer {
+                    do { try handle.close() } catch {}
+                }
+                try work(handle)
+                try more(handle)
+                return
+            }
+            """
+        )
+        #expect(built.nodes.count < 60)
+        #expect(built.exits.count == 3)  // returned, threw, and the fall-off exit every graph has
+    }
+
+    @Test(.timeLimit(.minutes(1))) func `a throw a defer body does not catch adds no edge out of it`() {
+        // Not valid Swift, but parsed: the builder must still terminate, adding no throw edge from inside the defer.
+        let built = graph(
+            """
+            func f() throws {
+                defer { try cleanup() }
+                defer { try cleanup2() }
+                try work()
+            }
+            """
+        )
+        #expect(built.nodes.count < 30)
+    }
+
+    @Test func `XCTAssert and #expect arguments do not throw out`() {
+        #expect(!ControlFlowBuilder.canThrow(Parser.parse(source: "XCTAssertNoThrow(try f())")))
+        #expect(!ControlFlowBuilder.canThrow(Parser.parse(source: "#expect(try f() == 1)")))
+        #expect(ControlFlowBuilder.canThrow(Parser.parse(source: "let x = try #require(f())")))
+        #expect(ControlFlowBuilder.canThrow(Parser.parse(source: "XCTUnwrap(try f())")))
     }
 }

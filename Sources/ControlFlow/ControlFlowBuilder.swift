@@ -40,6 +40,8 @@ struct ControlFlowBuilder {
 
     /// Statement nesting beyond this is one step: hostile input must not overflow the stack.
     private static let maximumDepth = 200
+    /// `defer` bodies lowered inside one another beyond this are one step each.
+    private static let maximumDeferNesting = 16
 
     private let converter: SourceLocationConverter
     private var nodes: [ControlFlowGraph.Node] = []
@@ -47,6 +49,9 @@ struct ControlFlowBuilder {
     private var scopes: [Scope] = []
     private var frames: [Frame] = []
     private var catches: [CatchFrame] = []
+    /// The catch frames open when the innermost `defer` body began: a throw that none opened inside it catches has
+    /// nowhere to go, since no error leaves a `defer` body.
+    private var deferCatchFloor: Int?
     private var deferring = 0
     private var depth = 0
     private var pendingLabel: String?
@@ -118,8 +123,16 @@ struct ControlFlowBuilder {
     }
 
     private mutating func lowerDefer(_ body: CodeBlockSyntax, after opens: [Open]) -> [Open] {
+        // `defer` bodies nest only as deep as the source does; beyond that the body is one step, as hostile input must
+        // not grow the graph without bound.
+        guard deferring < Self.maximumDeferNesting else { return simple(body, after: opens) }
         deferring += 1
-        defer { deferring -= 1 }
+        let savedFloor = deferCatchFloor
+        deferCatchFloor = catches.count
+        defer {
+            deferring -= 1
+            deferCatchFloor = savedFloor
+        }
         // A `defer` body cannot leave its scope, so its own scope stack is the one it runs in.
         let saved = scopes
         scopes.append(Scope())
@@ -128,13 +141,18 @@ struct ControlFlowBuilder {
         return remaining
     }
 
-    private mutating func throwTarget() -> (node: Int, scopeDepth: Int) {
+    /// Where a throw goes: the innermost `do`'s catch, else the function's `threw` exit. Nil inside a `defer` body when
+    /// no `do` opened in it catches: the compiler lets no error leave a `defer`, so what looks like one is handled
+    /// where it is raised (an autoclosure argument, `XCTAssertNoThrow(try x)`). Escaping through the enclosing scopes
+    /// would run their `defer`s, this one among them, again and again.
+    private mutating func throwTarget() -> (node: Int, scopeDepth: Int)? {
+        if let floor = deferCatchFloor, catches.count <= floor { return nil }
         if let frame = catches.last { return (frame.entry, frame.scopeDepth) }
         return (exit(.threw), 0)
     }
 
     private mutating func addThrowEdge(from node: Int) {
-        let target = throwTarget()
+        guard let target = throwTarget() else { return }
         escape([Open(node: node, kind: .thrown)], toScopeDepth: target.scopeDepth, then: target.node)
     }
 
@@ -318,8 +336,7 @@ struct ControlFlowBuilder {
             if Self.catchesEverything(clause) { catchesAll = true }
             results += block(clause.body.statements, after: [Open(node: entry, kind: .next)])
         }
-        if !catchesAll {
-            let outer = throwTarget()
+        if !catchesAll, let outer = throwTarget() {
             escape([Open(node: entry, kind: .thrown)], toScopeDepth: outer.scopeDepth, then: outer.node)
         }
         return results
@@ -426,4 +443,19 @@ private final class ThrowingTryFinder: SyntaxVisitor {
 
     override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+
+    /// The arguments of `XCTAssert…` are autoclosures whose errors become test failures, never thrown out.
+    override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        if let callee = node.calledExpression.as(DeclReferenceExprSyntax.self),
+            callee.baseName.text.hasPrefix("XCTAssert")
+        {
+            return .skipChildren
+        }
+        return .visitChildren
+    }
+
+    /// `#expect(try …)` records an error as an issue; `#require` throws, and is reached through its own `try`.
+    override func visit(_ node: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
+        node.macroName.text == "expect" ? .skipChildren : .visitChildren
+    }
 }
