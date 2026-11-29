@@ -62,23 +62,23 @@ public enum PackageManifestReader {
     /// known without running the manifest: a `dependencies:` that is not a literal list, an element that is not a
     /// `.package(…)` call, a path that is not a literal, or a list changed after the `Package(…)` call.
     public static func localDependencies(_ source: String) -> [String]? {
-        let tree = Parser.parse(source: source)
-        guard !tree.hasError else { return nil }
-        let finder = PackageCallFinder(viewMode: .sourceAccurate)
-        finder.walk(tree)
-        guard finder.mutation == nil, !finder.dependenciesChanged, finder.calls.count == 1,
-            let call = finder.calls.first
-        else { return nil }
+        localPackageReferences(source)?.map(\.path)
+    }
+
+    /// The `.package(path:)` and `.package(name:path:)` references of a manifest, as ``localDependencies(_:)`` reads them,
+    /// with the `name:` when there is one.
+    private static func localPackageReferences(_ source: String) -> [(path: String, name: String?)]? {
+        guard let call = packageCall(source, stableDependencies: true) else { return nil }
         guard let argument = call.arguments.first(where: { $0.label?.text == "dependencies" }) else { return [] }
         guard let list = argument.expression.as(ArrayExprSyntax.self) else { return nil }
-        var paths: [String] = []
+        var paths: [(path: String, name: String?)] = []
         for element in list.elements {
             guard let package = element.expression.as(FunctionCallExprSyntax.self),
                 package.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text == "package"
             else { return nil }
             guard let path = package.arguments.first(where: { $0.label?.text == "path" }) else { continue }
             guard let literal = literal(path.expression) else { return nil }
-            paths.append(literal)
+            paths.append((literal, literalArgument("name", of: package)))
         }
         return paths
     }
@@ -152,18 +152,13 @@ public enum PackageManifestReader {
             else { return nil }
             switch member.declName.baseName.text {
             case "product":
-                guard
-                    let name = call.arguments.first(where: { $0.label?.text == "name" }).flatMap({
-                        literal($0.expression)
-                    }),
-                    let package = call.arguments.first(where: { $0.label?.text == "package" })
-                        .flatMap({ literal($0.expression) })
-                else { return nil }
+                guard let name = literalArgument("name", of: call), let package = literalArgument("package", of: call)
+                else {
+                    return nil
+                }
                 products.append(ProductUse(name: name, package: package))
             case "target", "byName":
-                guard let argument = call.arguments.first(where: { $0.label?.text == "name" }),
-                    let name = literal(argument.expression)
-                else { return nil }
+                guard let name = literalArgument("name", of: call) else { return nil }
                 names.append(name)
             default:
                 return nil
@@ -175,19 +170,13 @@ public enum PackageManifestReader {
     /// The targets of each product a manifest declares (`.library`, `.executable`, `.plugin`, with literal `name:` and
     /// `targets:`); empty without `products:`. Nil when they cannot be known without running the manifest.
     static func products(_ source: String) -> [String: [String]]? {
-        let tree = Parser.parse(source: source)
-        guard !tree.hasError else { return nil }
-        let finder = PackageCallFinder(viewMode: .sourceAccurate)
-        finder.walk(tree)
-        guard finder.mutation == nil, finder.calls.count == 1, let call = finder.calls.first else { return nil }
+        guard let call = packageCall(source) else { return nil }
         guard let argument = call.arguments.first(where: { $0.label?.text == "products" }) else { return [:] }
         guard let list = argument.expression.as(ArrayExprSyntax.self) else { return nil }
         var products: [String: [String]] = [:]
         for element in list.elements {
             guard let product = element.expression.as(FunctionCallExprSyntax.self),
-                let name = product.arguments.first(where: { $0.label?.text == "name" }).flatMap({
-                    literal($0.expression)
-                }),
+                let name = literalArgument("name", of: product),
                 let targets = product.arguments.first(where: { $0.label?.text == "targets" })
                     .flatMap({ literals($0.expression) })
             else { return nil }
@@ -200,34 +189,29 @@ public enum PackageManifestReader {
     /// `.package(name:path:)`, else the directory's last component, lowercased as SwiftPM compares identities. Nil when
     /// ``localDependencies(_:)`` is nil.
     static func localDependencyIdentities(_ source: String) -> [String: String]? {
-        guard let paths = localDependencies(source) else { return nil }
-        let tree = Parser.parse(source: source)
-        let finder = PackageCallFinder(viewMode: .sourceAccurate)
-        finder.walk(tree)
-        var names: [String: String] = [:]
-        if let call = finder.calls.first,
-            let list = call.arguments.first(where: { $0.label?.text == "dependencies" })?.expression.as(
-                ArrayExprSyntax.self
-            )
-        {
-            for element in list.elements {
-                guard let package = element.expression.as(FunctionCallExprSyntax.self),
-                    let path = package.arguments.first(where: { $0.label?.text == "path" }).flatMap({
-                        literal($0.expression)
-                    }),
-                    let name = package.arguments.first(where: { $0.label?.text == "name" }).flatMap({
-                        literal($0.expression)
-                    })
-                else { continue }
-                names[path] = name.lowercased()
-            }
-        }
+        guard let references = localPackageReferences(source) else { return nil }
         var identities: [String: String] = [:]
-        for path in paths {
-            let last = path.split(separator: "/").last.map(String.init) ?? path
-            identities[path] = names[path] ?? last.lowercased()
+        for (path, name) in references {
+            identities[path] = (name ?? path.split(separator: "/").last.map(String.init) ?? path).lowercased()
         }
         return identities
+    }
+
+    /// The manifest's one `Package(…)` call, when it parses and nothing changes its lists after the call; with
+    /// `stableDependencies`, `dependencies` must not change either.
+    private static func packageCall(_ source: String, stableDependencies: Bool = false) -> FunctionCallExprSyntax? {
+        let tree = Parser.parse(source: source)
+        guard !tree.hasError else { return nil }
+        let finder = PackageCallFinder(viewMode: .sourceAccurate)
+        finder.walk(tree)
+        guard finder.mutation == nil, !(stableDependencies && finder.dependenciesChanged), finder.calls.count == 1
+        else { return nil }
+        return finder.calls.first
+    }
+
+    /// The literal string of the argument labelled `label`.
+    private static func literalArgument(_ label: String, of call: FunctionCallExprSyntax) -> String? {
+        call.arguments.first { $0.label?.text == label }.flatMap { literal($0.expression) }
     }
 
     /// A string literal without interpolation.
