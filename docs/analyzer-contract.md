@@ -1,9 +1,11 @@
 # How the analyzers behave
 
-arcleak, deadwood, dolly, fcheck and modeler share one command-line surface, one configuration file, one report format and one
+arcleak (with `arcleak obligations`), deadwood, dolly and fcheck share one command-line surface, one configuration file, one report format and one
 set of exit codes. This page describes what they have in common, so each tool's own guide can stick to its rules. Everything here
 is implemented by analyzerkit.
 
+- [Shared options](#shared-options)
+- [Recommended setups](#recommended-setups)
 - [Configuration](#configuration)
 - [Scoping a report to some files](#scoping-a-report-to-some-files)
 - [Baselines and fingerprints](#baselines-and-fingerprints)
@@ -13,10 +15,53 @@ is implemented by analyzerkit.
 - [The facts cache](#the-facts-cache)
 - [Using an analyzer as a pull-request gate](#using-an-analyzer-as-a-pull-request-gate)
 
+## Shared options
+
+Every analyzer takes these groups, defined once in `AnalyzerCLI` (ADR-0019), so the same flag means the same thing in
+each tool. Each tool's `docs/options.md` lists them with its own options, checked against its `--help`.
+
+| Group | Options |
+| --- | --- |
+| Input | `[paths]`, `--config`, `--exclude-path`, `--include-regions`, `--exclude-regions`, `--define`, `--only`, `--only-from` |
+| Output | `--format xcode\|json\|sarif`, `--relative-to`, `--strict`, `--baseline`, `--write-baseline`, `--report-new-since`, `--verbose`, `--quiet`, `--timings` |
+| Rules | `--rules` |
+| Cache | `--cache-path`, `--no-cache` |
+
+How to choose them:
+
+- **Paths.** Pass the source directories (`Sources`), or `.` for a whole repository: project files found there tell the
+  tool the platforms and the test targets. Leave out more with `--exclude-path` (`--exclude-path /Generated/`).
+- **Regions.** Only production code is in scope by default: previews, debug-only code, tests, mocks, generated files and
+  scripts are recognized and kept out. `--include-regions test` brings tests in; `all` brings everything, and
+  `--exclude-regions` takes some back.
+- **`--define`.** An `#if` condition to treat as set, as the compiler's `-D`. Without it, the tool's own reading of
+  `#if` applies (see its documentation); pass your build's conditions to analyze one configuration.
+- **Output in CI.** `--format sarif` for code scanning, `--relative-to .` so paths do not carry the runner's checkout,
+  `--strict` so warnings fail as well as errors, `--baseline` once a backlog is accepted (`--write-baseline` writes one).
+  `--report-new-since` reads the base branch's baseline and marks what is new outside `--only`.
+- **`--only` / `--only-from`.** Report findings only in the files a change touched while still analyzing the whole
+  corpus, since a finding can depend on another file: `git diff --name-only origin/main | arcleak analyze . --only-from -`.
+- **`--rules`.** Run a subset of the rules (`arcleak rules` lists them), to adopt the gate one rule at a time.
+- **Cache.** Results are cached per file content in the user cache directory. `--no-cache` where the cache would not
+  survive anyway (a fresh CI runner); `--cache-path` to keep it inside a directory your CI caches.
+- **Stderr.** `--quiet` for errors only, `--verbose` for every path of a note and why a capability was or was not used,
+  `--timings` for the time of each phase.
+
+## Recommended setups
+
+| Situation | Run |
+| --- | --- |
+| Working locally | `<tool> analyze Sources` (fcheck: `fcheck check Sources`): Xcode-format diagnostics, the findings' paths as notes. |
+| Pull-request gate | `<tool> analyze . --only-from changed.txt --strict --format sarif --relative-to .`, the changed files from `git diff --name-only origin/main...`. |
+| Adopting on existing code | `--write-baseline .ci/baselines/<tool>.json` once, committed; then `--baseline` that file with `--strict`. |
+| A fresh CI runner | add `--no-cache`; or keep `--cache-path` inside a cached directory to reuse the facts between runs. |
+| Several tools, one repository | one `.swift-analyzers.json` at the root: shared `exclude`, regions and `defines` at the top level, each tool's keys in its section. |
+| With swift-ci | list the tools under `quality.analyzers` (`deadwood`, `dolly`, `arcleak`, `arcleak-obligations`, `fcheck`): each runs with `--strict --no-cache --relative-to .` and its committed baseline. |
+
 ## Configuration
 
 A run reads configuration from one directory: the current one if it holds `.swift-analyzers.json` or the tool's own file
-(`.arcleak.json`, `.deadwood.json`, `.dolly.json`, `.fcheck.json`, `.modeler.json`), otherwise the nearest directory above it that
+(`.arcleak.json`, `.deadwood.json`, `.dolly.json`, `.fcheck.json`), otherwise the nearest directory above it that
 does, up to the repository root. `--config FILE` reads that one file instead (in the shared format when it is named
 `.swift-analyzers.json`).
 

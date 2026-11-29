@@ -1,6 +1,6 @@
 # analyzerkit
 
-Shared infrastructure for the Swift static analysis and testing tools: [arcleak](https://github.com/g-cqd/arcleak), [deadwood](https://github.com/g-cqd/deadwood), [dolly](https://github.com/g-cqd/dolly), [fcheck](https://github.com/g-cqd/fcheck), [modeler](https://github.com/g-cqd/modeler), [litmus](https://github.com/g-cqd/litmus), and [swift-search](https://github.com/g-cqd/swift-search).
+Shared infrastructure for the Swift static analysis and testing tools: [arcleak](https://github.com/g-cqd/arcleak), [deadwood](https://github.com/g-cqd/deadwood), [dolly](https://github.com/g-cqd/dolly), [fcheck](https://github.com/g-cqd/fcheck), [litmus](https://github.com/g-cqd/litmus), and [swift-search](https://github.com/g-cqd/swift-search).
 
 Provides consistent SwiftPM/Xcode project discovery, symlink-safe corpus snapshots, incremental LMDB fact caching, shared CLI/configuration handling, suppression comments, IndexStore/toolchain verification, control-flow graphs, and SARIF/Xcode/JSON reporting.
 

@@ -18,6 +18,8 @@ Each product of analyzerkit, and what it answers. They are independent: depend o
 | `XcodeWorkspace` | the `.xcodeproj` members an `.xcworkspace` lists (`group:`, `container:`, `absolute:` locations through nested groups), not every project beside it |
 | `TestDeclarationScanner`, `TestDeclaration` | the tests a file declares, with their suite, signature and line span: `@Test` functions at any depth, and the parameterless `test…` methods of a direct `XCTestCase` subclass |
 | `TestConventions` | the attributes and base class the test frameworks look for, and whether a file is test code (its imports or its path) |
+| `ProjectClassification` | which targets compile a file (`classify`), and the test targets that can run its code (`testTargets(covering:)`) |
+| `TestTargetCoverage`, `ReverseClosure` | those test targets as the closure of a dependency graph that over-approximates (ADR-0033), and why the project may not tell them all (`incomplete`); Litmus's `proofs/` prove the closure exact and monotone (`Covering.close_exact`, `Covering.covers_mono`) |
 | `ProjectPlatforms` | the platforms a project builds for, from an Xcode project's `SDKROOT` or a manifest's `platforms`, as `#if os(...)` names |
 | `ReportScope`, `ScopedFinding` | narrows a report to a set of files; a finding is kept when any of its locations is in scope |
 | `ReportSchema` | the version of the JSON report contract shared by the analyzers |

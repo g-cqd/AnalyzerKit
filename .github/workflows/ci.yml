@@ -23,13 +23,13 @@ env:
 jobs:
   ci:
     name: Checks
-    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@df751c7f70e8f71c43a606298b18f2a35976a4ec # swift-ci df751c7
+    uses: g-cqd/swift-ci/.github/workflows/swift-ci.yml@02831f0f43ed346b49b10afe40cc81112f5af2a9 # swift-ci 02831f0
     permissions:
       contents: write # reusable publish permission; no archives are configured for this library
 
   scan:
     name: Code Scanning
-    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@df751c7f70e8f71c43a606298b18f2a35976a4ec # swift-ci df751c7
+    uses: g-cqd/swift-ci/.github/workflows/code-scanning.yml@02831f0f43ed346b49b10afe40cc81112f5af2a9 # swift-ci 02831f0
     permissions:
       contents: read
       security-events: write
