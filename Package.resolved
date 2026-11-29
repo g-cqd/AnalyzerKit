@@ -1,5 +1,5 @@
 {
-  "originHash" : "2612647a2e857e1d2cc8ec099fd2f8656b2b8f5af733ce934e21e03832f7bb53",
+  "originHash" : "230617aa2b64d01d01815715e7cab7fa66b5b7a87ca16b84832d699f3dd28b10",
   "pins" : [
     {
       "identity" : "aemi",
@@ -64,8 +64,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections.git",
       "state" : {
-        "revision" : "f96b909e1a9e469620bc5037c1e24e00153f376f",
-        "version" : "1.7.5"
+        "revision" : "88754449ab766a739610b660e117762115fabc9c",
+        "version" : "1.7.6"
       }
     },
     {
@@ -118,8 +118,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-system.git",
       "state" : {
-        "revision" : "869129b7bf4ecc57b97d0193ad29690ca2134750",
-        "version" : "1.8.1"
+        "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
+        "version" : "1.9.0"
       }
     }
   ],
