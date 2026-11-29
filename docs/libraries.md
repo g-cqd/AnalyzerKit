@@ -77,8 +77,7 @@ spelling and an identity.
 
 | API | Answers |
 | --- | --- |
-| `CacheLocation`, `CacheIdentity` | where the facts cache lives (`--cache-path`, else the user cache directory, per workspace, capped at 512 MiB) and what invalidates it (the tool, its version and its build) |
-| `FactsStore` | the LMDB store behind it: per-file facts keyed by path and content fingerprint, failing open on a missing, foreign or corrupt entry |
+| `CacheLocation`, `CacheIdentity` | where the facts cache lives (`--cache-path`, else the user cache directory, per workspace, capped at 512 MiB) and what invalidates it (the tool, its version and its build); behind it, an internal LMDB store of per-file facts keyed by path and content fingerprint, failing open on a missing, foreign or corrupt entry |
 | `CorpusScanner.scan` | canonicalize, read, fingerprint, reuse or extract in parallel (bounded by Aemi's `mapConcurrently`), prune, persist |
 
 `SourceCorpus` builds on Aemi's `AemiKernel` and `AemiIO`; `CorpusScan` adds `AemiRuntime`, AemiJSON and LMDB.
