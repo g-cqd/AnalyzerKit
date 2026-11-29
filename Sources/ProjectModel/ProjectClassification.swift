@@ -95,8 +95,8 @@ public struct ClassificationIssue: Sendable, Hashable {
 public struct ProjectClassification: Sendable {
     /// Projects whose targets could not be read without running them, sorted by path.
     public let unknownProjects: [UnknownProject]
-    private let packages: [String: Package]
-    private let projects: [Project]
+    let packages: [String: Package]
+    let projects: [Project]
 
     /// A package's targets with their directories resolved; nil targets when the manifest is unknown.
     struct Package: Sendable {
@@ -240,96 +240,12 @@ public struct ProjectClassification: Sendable {
         return closure.sorted()
     }
 
-    /// The test targets that can reach the code of the file at `path` (canonical): those compiling it, and those that
-    /// depend, directly or through other targets of the same package or project, on a target compiling it. Sorted.
-    ///
-    /// Read from the manifests and `project.pbxproj` without building (ADR-0030). Conservative where the dependencies
-    /// are not known: a test target whose `dependencies:` is not literal is included. A dependency on another package's
-    /// product is not followed, and neither is a host application that a test bundle is not declared to depend on.
-    /// Empty when no target claims the file.
+    /// The test targets that can run the code of the file at `path` (canonical): every test target from which a target
+    /// compiling it is reachable in the project's dependency graph, where what is not known adds edges (see
+    /// ``testTargetCoverage(covering:)``, which also says when the project does not tell them all). Sorted; empty when
+    /// no target claims the file.
     public func testTargets(covering path: String) -> [ProjectTarget] {
-        guard case .targets(let compiling) = classify(path).provenance else { return [] }
-        var found: Set<ProjectTarget> = Set(compiling.filter(\.isTest))
-        // Nothing depends on a test target: only the others are reached through dependencies.
-        let reachable = compiling.filter { !$0.isTest }
-        guard !reachable.isEmpty else { return found.sorted() }
-        for package in packages.values {
-            guard let targets = package.targets else { continue }
-            let owners = Set(reachable.filter { $0.container == package.manifest }.map(\.name))
-            guard !owners.isEmpty else { continue }
-            let byName = Dictionary(targets.map { ($0.target.name, $0) }, uniquingKeysWith: { first, _ in first })
-            for candidate in targets where candidate.target.isTest {
-                guard let direct = candidate.dependencies else {
-                    found.insert(candidate.target)
-                    continue
-                }
-                var seen: Set<String> = []
-                var queue = direct
-                while let name = queue.popLast() {
-                    guard seen.insert(name).inserted else { continue }
-                    if owners.contains(name) {
-                        found.insert(candidate.target)
-                        break
-                    }
-                    guard let next = byName[name] else { continue }
-                    guard let dependencies = next.dependencies else {
-                        found.insert(candidate.target)
-                        break
-                    }
-                    queue += dependencies
-                }
-            }
-        }
-        // Collect every SwiftPM target name reachable from `reachable` across local packages (transitive).
-        var reachedPackageTargets: Set<String> = Set(
-            reachable.filter { !$0.container.hasSuffix(".xcodeproj") }.map(\.name)
-        )
-        var changed = true
-        while changed {
-            changed = false
-            for package in packages.values {
-                guard let targets = package.targets else { continue }
-                for candidate in targets where !candidate.target.isTest {
-                    guard !reachedPackageTargets.contains(candidate.target.name) else { continue }
-                    if let direct = candidate.dependencies,
-                        direct.contains(where: { reachedPackageTargets.contains($0) })
-                    {
-                        reachedPackageTargets.insert(candidate.target.name)
-                        changed = true
-                    }
-                }
-            }
-        }
-        for project in projects {
-            guard let model = project.model else { continue }
-            var owners = Set(project.targets.indices.filter { reachable.contains(project.targets[$0]) })
-            // Cross-package edge (T-ECO-4): any Xcode native target linking a reached local SwiftPM product/target
-            // is also an owner, so Xcode test targets depending on it (or via TEST_HOST/BUNDLE_LOADER) cover `path`.
-            if !reachedPackageTargets.isEmpty {
-                for (index, targetModel) in model.targets.enumerated()
-                where targetModel.packageProducts.contains(where: { reachedPackageTargets.contains($0) }) {
-                    owners.insert(index)
-                }
-            }
-            guard !owners.isEmpty else { continue }
-            for (index, target) in project.targets.enumerated() where target.isTest {
-                if owners.contains(index) {
-                    found.insert(target)
-                    continue
-                }
-                var seen: Set<Int> = []
-                var queue = model.targets[index].dependencies
-                while let next = queue.popLast() {
-                    guard seen.insert(next).inserted else { continue }
-                    if owners.contains(next) {
-                        found.insert(target)
-                        break
-                    }
-                    queue += model.targets[next].dependencies
-                }
-            }
-        }
-        return found.sorted()
+        testTargetCoverage(covering: path).targets
     }
 
     /// The region of the file at `path` (canonical) from the project, or from path conventions when no project claims

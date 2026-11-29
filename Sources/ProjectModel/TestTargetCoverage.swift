@@ -1,0 +1,150 @@
+/// The test targets that can run a file's code, and whether the project says enough to know them all.
+public struct TestTargetCoverage: Sendable, Equatable {
+    /// Every test target from which a target compiling the file is reachable in the dependency graph. Sorted.
+    public let targets: [ProjectTarget]
+    /// Why other test targets may run the file's code although the project does not say so (a manifest or project
+    /// that cannot be read, several Xcode projects): empty when `targets` is all of them.
+    public let incomplete: [String]
+
+    public init(targets: [ProjectTarget], incomplete: [String]) {
+        self.targets = targets
+        self.incomplete = incomplete
+    }
+
+    /// Whether `targets` holds every test target that can run the file's code.
+    public var isComplete: Bool { incomplete.isEmpty }
+}
+
+/// The nodes from which a source is reachable: start from the sources and add, round after round, every node with an
+/// edge into the set, until a round adds nothing.
+///
+/// The closure Litmus's `proofs/Litmus/Covering.lean` proves exact (`close_exact`): it holds a node if and only if a
+/// source is reachable from it, and more edges never make it smaller (`covers_mono`).
+public enum ReverseClosure {
+    /// `edges` are `(a, b)` when `a` depends on `b`.
+    public static func close<Node: Hashable>(edges: [(Node, Node)], sources: some Sequence<Node>) -> Set<Node> {
+        var dependents: [Node: [Node]] = [:]
+        for (a, b) in edges { dependents[b, default: []].append(a) }
+        var closed = Set(sources)
+        var frontier = Array(closed)
+        // Each round adds the dependents of the last round's nodes; a node enters once, so the rounds end.
+        while !frontier.isEmpty {
+            var next: [Node] = []
+            for node in frontier {
+                for dependent in dependents[node] ?? [] where closed.insert(dependent).inserted {
+                    next.append(dependent)
+                }
+            }
+            frontier = next
+        }
+        return closed
+    }
+}
+
+extension ProjectClassification {
+    /// The test targets that can run the code of the file at `path` (canonical), read from the manifests and
+    /// `project.pbxproj` without building (ADR-0030), and what may make them fewer than all.
+    ///
+    /// A test target counts when a target compiling the file is reachable from it in the dependency graph
+    /// (``dependencyEdges()``). Where the project does not say what depends on what, the graph has more edges, never
+    /// fewer: more test targets count, none is lost. What the graph cannot hold is said in `incomplete`.
+    public func testTargetCoverage(covering path: String) -> TestTargetCoverage {
+        guard case .targets(let compiling) = classify(path).provenance else {
+            return TestTargetCoverage(targets: [], incomplete: [])
+        }
+        let graph = dependencyEdges()
+        let closed = ReverseClosure.close(edges: graph.edges, sources: compiling)
+        var incomplete = graph.incomplete
+        // A package whose targets are unknown may hold test targets that depend on the covered packages.
+        let coveredPackages = Set(closed.map(\.container).filter { $0.hasSuffix("/Package.swift") })
+        for (directory, package) in packages.sorted(by: { $0.key < $1.key }) where package.targets == nil {
+            let dependsOnCovered =
+                package.localDependencies.map { deps in
+                    deps.contains { coveredPackages.contains($0 + "/Package.swift") }
+                } ?? true
+            if dependsOnCovered { incomplete.append("\(directory)/Package.swift cannot be read without running it") }
+        }
+        return TestTargetCoverage(targets: closed.filter(\.isTest).sorted(), incomplete: incomplete)
+    }
+
+    /// The dependency graph: `(a, b)` when running `a` can execute `b`'s code.
+    ///
+    /// - A package target depends on the targets its `dependencies:` name in its package; on every target of its
+    ///   package but its test targets when they are not literal (nothing depends on a test target).
+    /// - Every target of a package depends on every non-test target of the local packages its manifest depends on
+    ///   (`.package(path:)`), or of every local package when those are not literal: `.product(…)` uses are not read,
+    ///   so the package is the unit.
+    /// - An Xcode target depends on its `PBXTargetDependency` targets and its hosts (`TEST_HOST`, `BUNDLE_LOADER`,
+    ///   `TEST_TARGET_NAME`, by target or product name), on every application of its project when a host is not
+    ///   resolved, on the non-test targets of the local packages whose products it links, and on those of every local
+    ///   package when a product's package is not resolved.
+    func dependencyEdges() -> (edges: [(ProjectTarget, ProjectTarget)], incomplete: [String]) {
+        var edges: [(ProjectTarget, ProjectTarget)] = []
+        var incomplete: [String] = []
+        let directories = packages.keys.sorted()
+        func libraries(of directory: String) -> [ProjectTarget] {
+            (packages[directory]?.targets ?? []).map(\.target).filter { !$0.isTest }
+        }
+        let everyLibrary = directories.flatMap(libraries(of:))
+        for directory in directories {
+            guard let package = packages[directory], let targets = package.targets else { continue }
+            let byName = Dictionary(
+                targets.map { ($0.target.name, $0.target) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let dependencies = package.localDependencies ?? directories.filter { $0 != directory }
+            for missing in dependencies where packages[missing] == nil {
+                incomplete.append("\(directory)/Package.swift depends on \(missing), outside the project")
+            }
+            let external = dependencies.flatMap(libraries(of:))
+            for resolved in targets {
+                let target = resolved.target
+                if let names = resolved.dependencies {
+                    for name in names { if let dependency = byName[name] { edges.append((target, dependency)) } }
+                } else {
+                    // SwiftPM lets nothing depend on a test target.
+                    for other in targets where other.target != target && !other.target.isTest {
+                        edges.append((target, other.target))
+                    }
+                }
+                for dependency in external { edges.append((target, dependency)) }
+            }
+        }
+        if projects.count > 1 {
+            incomplete.append("\(projects.count) Xcode projects: what links one to another is not read")
+        }
+        for project in projects {
+            guard let model = project.model else {
+                incomplete.append("\(project.container) cannot be read")
+                continue
+            }
+            let applications = project.targets.enumerated().filter {
+                model.targets[$0.offset].productType.contains("application")
+            }.map(\.element)
+            for (index, target) in project.targets.enumerated() {
+                let declared = model.targets[index]
+                for dependency in declared.dependencies where dependency < project.targets.count {
+                    edges.append((target, project.targets[dependency]))
+                }
+                if declared.unresolvedHost {
+                    for application in applications where application != target { edges.append((target, application)) }
+                }
+                for directory in declared.localPackages {
+                    if packages[directory]?.targets != nil {
+                        for library in libraries(of: directory) { edges.append((target, library)) }
+                    } else {
+                        // An unknown or outside package may depend on any other.
+                        for library in everyLibrary { edges.append((target, library)) }
+                        if packages[directory] == nil {
+                            incomplete.append("\(project.container) links \(directory), outside the project")
+                        }
+                    }
+                }
+                if declared.unresolvedProducts {
+                    for library in everyLibrary { edges.append((target, library)) }
+                }
+            }
+        }
+        return (edges, incomplete)
+    }
+}

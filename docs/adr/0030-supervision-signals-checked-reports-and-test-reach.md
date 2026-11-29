@@ -52,7 +52,7 @@ projects through `ProjectModel`. It recorded what it had to build around analyze
 7. **`Fingerprint.anchored`**: rule, path, enclosing declaration, whitespace-collapsed text, ordinal; written beside the
    first fingerprint in SARIF (`<tool>/anchored/v1`) when a finding gives one. Baselines keep the first until a version
    reads both.
-8. **Project facts**: `ProjectClassification.testTargets(covering:)` from manifest and `PBXTargetDependency`
+8. **Project facts**: `ProjectClassification.testTargets(covering:)` (since ADR-0033 a closure over a graph that over-approximates) from manifest and `PBXTargetDependency`
    dependencies (conservative when not literal); `XcodeSchemeReader` for schemes and test plans;
    `ModuleAwareBuildConfiguration` answering `canImport` from `CompilationConditions.sdkModules(at:)` and the project's
    modules; `CompilerConfiguration.read` for the compiler's own `-print-static-build-config`; `TreeSnapshot` (copy by

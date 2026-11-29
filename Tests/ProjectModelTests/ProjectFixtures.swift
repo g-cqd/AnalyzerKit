@@ -47,6 +47,7 @@ struct XcodeFixture {
     enum Value {
         case string(String)
         case list([String])
+        case dictionary([(String, String)])
     }
 
     private mutating func newID() -> String {
@@ -131,7 +132,10 @@ struct XcodeFixture {
         folders: [String] = [],
         sources: [String] = [],
         phases: [String] = [],
-        dependencies: [String] = []
+        dependencies: [String] = [],
+        settings: [(String, String)] = [],
+        localProducts: [(product: String, path: String)] = [],
+        unresolvedProducts: [String] = []
     ) {
         var dependencyIDs: [String] = []
         for dependency in dependencies {
@@ -159,6 +163,37 @@ struct XcodeFixture {
         ]
         if !folders.isEmpty { fields.insert(("fileSystemSynchronizedGroups", .list(folders)), at: 1) }
         if !dependencyIDs.isEmpty { fields.insert(("dependencies", .list(dependencyIDs)), at: 1) }
+        if !settings.isEmpty {
+            let configuration = newID()
+            objects.append(
+                (
+                    configuration, "XCBuildConfiguration",
+                    [("buildSettings", .dictionary(settings)), ("name", .string("Debug"))]
+                )
+            )
+            let list = newID()
+            objects.append((list, "XCConfigurationList", [("buildConfigurations", .list([configuration]))]))
+            fields.append(("buildConfigurationList", .string(list)))
+        }
+        var productIDs: [String] = []
+        for (product, path) in localProducts {
+            let package = newID()
+            objects.append((package, "XCLocalSwiftPackageReference", [("relativePath", .string(path))]))
+            let dependency = newID()
+            objects.append(
+                (
+                    dependency, "XCSwiftPackageProductDependency",
+                    [("package", .string(package)), ("productName", .string(product))]
+                )
+            )
+            productIDs.append(dependency)
+        }
+        for product in unresolvedProducts {
+            let dependency = newID()
+            objects.append((dependency, "XCSwiftPackageProductDependency", [("productName", .string(product))]))
+            productIDs.append(dependency)
+        }
+        if !productIDs.isEmpty { fields.append(("packageProductDependencies", .list(productIDs))) }
         objects.append((id, "PBXNativeTarget", fields))
         targetList.append(id)
     }
@@ -188,6 +223,10 @@ struct XcodeFixture {
                     text += "\t\t\t\(key) = (\n"
                     for item in items { text += "\t\t\t\t\(Self.quoted(item)) /* item */,\n" }
                     text += "\t\t\t);\n"
+                case .dictionary(let entries):
+                    text += "\t\t\t\(key) = {\n"
+                    for (name, item) in entries { text += "\t\t\t\t\(name) = \(Self.quoted(item));\n" }
+                    text += "\t\t\t};\n"
                 }
             }
             text += "\t\t};\n"

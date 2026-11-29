@@ -9,6 +9,14 @@ struct XcodeProjectModel: Sendable, Equatable {
         var dependencies: [Int] = []
         /// Swift package product names linked into this target (`packageProductDependencies`).
         var packageProducts: [String] = []
+        /// The directories of the local packages (`XCLocalSwiftPackageReference`) whose products it links.
+        var localPackages: [String] = []
+        /// A linked product names no package: it may come from any local package (one added to the project or its
+        /// workspace as a folder). Remote packages' products are not counted: no local code is in them.
+        var unresolvedProducts = false
+        /// A `TEST_HOST`, `BUNDLE_LOADER` or `TEST_TARGET_NAME` names no target of the project: the host may be any of
+        /// its applications.
+        var unresolvedHost = false
     }
 
     /// A path that puts the files at or under it into a target, minus the excluded paths at or under which they lie.
@@ -62,16 +70,30 @@ enum XcodeProjectReader {
             let index = model.targets.count
             targetIndex[targetID] = index
             var products: [String] = []
+            var localPackages: Set<String> = []
+            var unresolvedProducts = false
             for prodID in target["packageProductDependencies"]?.strings ?? [] {
-                if let name = objects[prodID]?.dictionary?["productName"]?.string, !name.isEmpty {
-                    products.append(name)
+                guard let product = objects[prodID]?.dictionary else { continue }
+                if let name = product["productName"]?.string, !name.isEmpty { products.append(name) }
+                let package = product["package"]?.string.flatMap { objects[$0]?.dictionary }
+                switch package?["isa"]?.string {
+                case "XCRemoteSwiftPackageReference": continue
+                case "XCLocalSwiftPackageReference":
+                    if let relative = package?["relativePath"]?.string, !relative.isEmpty {
+                        localPackages.insert(ProjectPaths.join(parentDirectory, relative))
+                    } else {
+                        unresolvedProducts = true
+                    }
+                default: unresolvedProducts = true
                 }
             }
             model.targets.append(
                 .init(
                     name: target["name"]?.string ?? targetID,
                     productType: target["productType"]?.string ?? "",
-                    packageProducts: Array(Set(products)).sorted()
+                    packageProducts: Array(Set(products)).sorted(),
+                    localPackages: localPackages.sorted(),
+                    unresolvedProducts: unresolvedProducts
                 )
             )
             for folder in target["fileSystemSynchronizedGroups"]?.strings ?? [] {
@@ -99,6 +121,16 @@ enum XcodeProjectReader {
             model.targets.enumerated().map { ($0.element.name, $0.offset) },
             uniquingKeysWith: { first, _ in first }
         )
+        // A host is named by its product (`PRODUCT_NAME`, `$(TARGET_NAME)` by default), which need not be the target's
+        // name: both resolve.
+        var hostByName = targetByName
+        for (targetID, index) in targetIndex {
+            for settings in Self.buildSettings(of: targetID, in: objects) {
+                guard let product = settings["PRODUCT_NAME"]?.string else { continue }
+                let name = product == "$(TARGET_NAME)" ? model.targets[index].name : product
+                if !name.isEmpty, !name.contains("$("), hostByName[name] == nil { hostByName[name] = index }
+            }
+        }
         for (targetID, index) in targetIndex {
             var deps: Set<Int> = []
             for dependencyID in objects[targetID]?.dictionary?["dependencies"]?.strings ?? [] {
@@ -107,17 +139,19 @@ enum XcodeProjectReader {
                 else { continue }
                 deps.insert(target)
             }
-            if let configListID = objects[targetID]?.dictionary?["buildConfigurationList"]?.string,
-                let configs = objects[configListID]?.dictionary?["buildConfigurations"]?.strings
-            {
-                for configID in configs {
-                    guard let settings = objects[configID]?.dictionary?["buildSettings"]?.dictionary else { continue }
-                    for key in ["TEST_HOST", "BUNDLE_LOADER"] {
-                        guard let raw = settings[key]?.string else { continue }
-                        for hostIndex in Self.hostTargets(in: raw, targetByName: targetByName)
-                        where hostIndex != index {
-                            deps.insert(hostIndex)
-                        }
+            for settings in Self.buildSettings(of: targetID, in: objects) {
+                for key in ["TEST_HOST", "BUNDLE_LOADER"] {
+                    guard let raw = settings[key]?.string, !raw.isEmpty else { continue }
+                    let hosts = Self.hostTargets(in: raw, targetByName: hostByName).filter { $0 != index }
+                    if hosts.isEmpty { model.targets[index].unresolvedHost = true }
+                    deps.formUnion(hosts)
+                }
+                // A UI test bundle drives the application it names.
+                if let name = settings["TEST_TARGET_NAME"]?.string, !name.isEmpty {
+                    if let host = hostByName[name], host != index {
+                        deps.insert(host)
+                    } else {
+                        model.targets[index].unresolvedHost = true
                     }
                 }
             }
@@ -167,6 +201,14 @@ enum XcodeProjectReader {
             guard let path = ProjectPaths.expand(word, projectDirectory: projectDirectory) else { continue }
             model.scripts[path] = name
         }
+    }
+
+    /// The build settings of every configuration of the target `targetID`.
+    private static func buildSettings(of targetID: String, in objects: [String: PlistValue]) -> [[String: PlistValue]] {
+        guard let listID = objects[targetID]?.dictionary?["buildConfigurationList"]?.string,
+            let configurations = objects[listID]?.dictionary?["buildConfigurations"]?.strings
+        else { return [] }
+        return configurations.compactMap { objects[$0]?.dictionary?["buildSettings"]?.dictionary }
     }
 
     /// Extracts host target indices referenced by `TEST_HOST` or `BUNDLE_LOADER` values such as
