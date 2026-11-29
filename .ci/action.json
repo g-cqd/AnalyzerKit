@@ -7,6 +7,19 @@
   "checks": {
     "consumer": []
   },
-  "quality": { "analyzers": ["deadwood", "dolly", "arcleak", "arcleak-obligations", "fcheck"] },
-  "licenses": { "enabled": true, "overrides": { "swift-lmdb": "OLDAP-2.8" } }
+  "quality": {
+    "analyzers": [
+      "deadwood",
+      "dolly",
+      "arcleak",
+      "arcleak-obligations",
+      "fcheck"
+    ]
+  },
+  "licenses": {
+    "enabled": true,
+    "overrides": {
+      "swift-lmdb": "OLDAP-2.8"
+    }
+  }
 }
