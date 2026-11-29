@@ -215,10 +215,40 @@ public struct IndexOptions: ParsableArguments, Sendable {
     )
     public var indexStoreBuild = false
 
+    /// How a rule knows which declaration a call or a type name means.
+    public enum Identity: String, CaseIterable, ExpressibleByArgument, Sendable {
+        /// From the source alone: a rule fires only where the syntax proves which declaration is meant (a call on a
+        /// value whose type the file states, a name no declaration in the analyzed files shadows). The index store,
+        /// when given, adds what it resolves.
+        case syntactic
+        /// From the compiler's index store: a rule that needs a call's declaration resolves it there, and the run
+        /// fails (exit 78) when no usable store is found, rather than fall back to syntax.
+        case index
+    }
+
+    @Option(
+        name: .customLong("identity"),
+        help: ArgumentHelp(
+            "How calls and type names are resolved: syntactic (default: only where the source proves it) or index (from the index store, required; implies --index-store).",
+            valueName: "mode"
+        )
+    )
+    public var identity: Identity = .syntactic
+
     public init() {}
 
-    /// Whether any index-store option was given.
-    public var requested: Bool { indexStoreFlag || indexStorePath != nil || indexStoreBuild }
+    /// Whether any index-store option was given, or `--identity index`.
+    public var requested: Bool { indexStoreFlag || indexStorePath != nil || indexStoreBuild || identity == .index }
+
+    /// Whether the run must stop when no usable index store is found.
+    public var required: Bool { identity == .index }
+
+    /// The message for a run that requires the index store and has none: `reason` is why none was used.
+    public static func missingIndex(_ tool: String, reason: String?) -> String {
+        "\(tool): --identity index needs the compiler's index store, and none was used"
+            + (reason.map { ": \($0)" } ?? "")
+            + "; build the project (or pass --index-store-path, or --index-store-build), or use --identity syntactic"
+    }
 }
 
 /// Experiments: they change ordering or confidence, never which findings fire.

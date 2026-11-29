@@ -27,6 +27,7 @@ let package = Package(
         .library(name: "SemanticEmbedding", targets: ["SemanticEmbedding"]),
         .library(name: "ControlFlow", targets: ["ControlFlow"]),
         .library(name: "SymbolFacts", targets: ["SymbolFacts"]),
+        .library(name: "Primitives", targets: ["Primitives"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
@@ -164,6 +165,9 @@ let package = Package(
             dependencies: ["ControlFlow", .product(name: "SwiftParser", package: "swift-syntax")],
             swiftSettings: strictSwiftSettings
         ),
+        // What the platform documents about the calls no project's source shows (SDK, standard library).
+        .target(name: "Primitives", swiftSettings: strictSwiftSettings),
+        .testTarget(name: "PrimitivesTests", dependencies: ["Primitives"], swiftSettings: strictSwiftSettings),
         .target(
             name: "SymbolFacts",
             dependencies: [

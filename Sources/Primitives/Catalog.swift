@@ -1,0 +1,482 @@
+/// The catalog of primitives (see ``Symbol``): what the platform documents about the calls whose bodies no project
+/// shows. Versioned: a change to an entry changes ``Catalog/version``, which the analyzers put in their cache keys and
+/// reports, so a result always says which catalog decided it.
+public enum Catalog {
+    /// Bumped with every change to an entry.
+    public static let version = 1
+
+    // MARK: - Lifetimes
+
+    public static let lifetimes: [Lifetime] = [
+        Lifetime(
+            "unsafe-allocation",
+            acquire: [
+                Symbol("UnsafeMutablePointer", "allocate", labels: ["capacity"], isStatic: true),
+                Symbol("UnsafeMutableBufferPointer", "allocate", labels: ["capacity"], isStatic: true),
+                Symbol("UnsafeMutableRawPointer", "allocate", labels: ["byteCount", "alignment"], isStatic: true),
+                Symbol(
+                    "UnsafeMutableRawBufferPointer",
+                    "allocate",
+                    labels: ["byteCount", "alignment"],
+                    isStatic: true
+                ),
+            ],
+            held: .result,
+            release: [Symbol(nil, "deallocate", labels: [])],
+            released: .receiver,
+            citation: "https://developer.apple.com/documentation/swift/unsafemutablepointer/allocate(capacity:)"
+        ),
+        Lifetime(
+            "unmanaged-retain",
+            acquire: [Symbol("Unmanaged", "passRetained", labels: ["_"], isStatic: true)],
+            held: .result,
+            release: [Symbol(nil, "release", labels: []), Symbol(nil, "takeRetainedValue", labels: [])],
+            released: .receiver,
+            citation: "https://developer.apple.com/documentation/swift/unmanaged/passretained(_:)"
+        ),
+        Lifetime(
+            "file-descriptor",
+            acquire: [
+                .function("open"), .function("openat"), .function("socket"), .function("accept"), .function("dup"),
+                .function("creat"), Symbol("FileDescriptor", "open", isStatic: true),
+            ],
+            held: .result,
+            release: [.function("close"), Symbol("FileDescriptor", "close", labels: [])],
+            released: .argument(0),
+            citation:
+                "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html"
+        ),
+        posixHandle(
+            "file-stream",
+            acquire: [.function("fopen"), .function("fdopen"), .function("popen"), .function("tmpfile")],
+            release: [.function("fclose"), .function("pclose")],
+            page: "man3/fopen.3"
+        ),
+        posixHandle(
+            "directory-stream",
+            acquire: [.function("opendir"), .function("fdopendir")],
+            release: [.function("closedir")],
+            page: "man3/opendir.3"
+        ),
+        posixHandle("memory-map", acquire: [.function("mmap")], release: [.function("munmap")], page: "man2/mmap.2"),
+        Lifetime(
+            "security-scoped-resource",
+            acquire: [Symbol("URL", "startAccessingSecurityScopedResource", labels: [])],
+            held: .receiver,
+            release: [Symbol("URL", "stopAccessingSecurityScopedResource", labels: [])],
+            released: .receiver,
+            citation: "https://developer.apple.com/documentation/foundation/url/startaccessingsecurityscopedresource()"
+        ),
+        Lifetime(
+            "semaphore-balance",
+            acquire: [Symbol("DispatchSemaphore", "wait")],
+            held: .receiver,
+            release: [Symbol("DispatchSemaphore", "signal", labels: [])],
+            released: .receiver,
+            scope: .localValue,
+            consequence: .crash,
+            citation: "https://github.com/apple/swift-corelibs-libdispatch/blob/main/src/semaphore.c"
+        ),
+        Lifetime(
+            "dispatch-group-balance",
+            acquire: [Symbol("DispatchGroup", "enter", labels: [])],
+            held: .receiver,
+            release: [Symbol("DispatchGroup", "leave", labels: [])],
+            released: .receiver,
+            scope: .localValue,
+            consequence: .crash,
+            citation: "https://developer.apple.com/documentation/dispatch/dispatchgroup/enter()"
+        ),
+        Lifetime(
+            "background-task",
+            acquire: [Symbol("UIApplication", "beginBackgroundTask")],
+            held: .result,
+            release: [Symbol("UIApplication", "endBackgroundTask", labels: ["_"])],
+            released: .argument(0),
+            citation:
+                "https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(expirationhandler:)"
+        ),
+        Lifetime(
+            "pixel-buffer-base-address",
+            acquire: [.function("CVPixelBufferLockBaseAddress", labels: ["_", "_"])],
+            held: .argument(0),
+            release: [.function("CVPixelBufferUnlockBaseAddress", labels: ["_", "_"])],
+            released: .argument(0),
+            citation: "https://developer.apple.com/documentation/corevideo/cvpixelbufferlockbaseaddress(_:_:)"
+        ),
+        Lifetime(
+            "lock-held",
+            acquire: [Symbol("NSLock", "lock", labels: []), Symbol("NSRecursiveLock", "lock", labels: [])],
+            held: .receiver,
+            release: [Symbol("NSLock", "unlock", labels: []), Symbol("NSRecursiveLock", "unlock", labels: [])],
+            released: .receiver,
+            consequence: .deadlock,
+            citation: "https://developer.apple.com/documentation/foundation/nslock"
+        ),
+        heldLock(
+            "unfair-lock-held",
+            acquire: "os_unfair_lock_lock",
+            release: "os_unfair_lock_unlock",
+            citation: "https://developer.apple.com/documentation/os/1646466-os_unfair_lock_lock"
+        ),
+        heldLock(
+            "pthread-mutex-held",
+            acquire: "pthread_mutex_lock",
+            release: "pthread_mutex_unlock",
+            citation: manPage("man3/pthread_mutex_lock.3")
+        ),
+        heldLock(
+            "objc-sync-held",
+            acquire: "objc_sync_enter",
+            release: "objc_sync_exit",
+            citation: "https://developer.apple.com/documentation/objectivec/1418722-objc_sync_enter"
+        ),
+        // Not an obligation: FileHandle's initializers from a URL or a path make a handle that closes its descriptor
+        // when it is deinitialized. Listed so that no rule takes it for an unknown resource.
+        Lifetime(
+            "file-handle",
+            acquire: [
+                Symbol("FileHandle", "init", labels: ["forReadingFrom"]),
+                Symbol("FileHandle", "init", labels: ["forWritingTo"]),
+                Symbol("FileHandle", "init", labels: ["forUpdating"]),
+                Symbol("FileHandle", "init", labels: ["forReadingAtPath"]),
+                Symbol("FileHandle", "init", labels: ["forWritingAtPath"]),
+                Symbol("FileHandle", "init", labels: ["forUpdatingAtPath"]),
+            ],
+            held: .result,
+            release: [Symbol("FileHandle", "close", labels: [])],
+            released: .receiver,
+            endsOnDeinit: true,
+            citation:
+                "https://developer.apple.com/documentation/foundation/filehandle/init(filedescriptor:closeondealloc:)"
+        ),
+    ]
+
+    // MARK: - Retentions
+
+    public static let retentions: [Retention] = [
+        Retention(
+            "control-action",
+            call: Symbol("UIControl", "addAction", labels: ["_", "for"]),
+            retained: .argument(0),
+            owner: .receiver,
+            until: [Symbol("UIControl", "removeAction", labels: ["_", "for"])],
+            citation: "https://developer.apple.com/documentation/uikit/uicontrol/addaction(_:for:)"
+        ),
+        Retention(
+            "action-handler",
+            call: Symbol(
+                "UIAction",
+                "init",
+                labels: ["title", "image", "identifier", "discoverabilityTitle", "attributes", "state", "handler"]
+            ),
+            retained: .labeled("handler"),
+            owner: .result,
+            citation:
+                "https://developer.apple.com/documentation/uikit/uiaction/init(title:image:identifier:discoverabilitytitle:attributes:state:handler:)"
+        ),
+        Retention(
+            "notification-block",
+            call: Symbol("NotificationCenter", "addObserver", labels: ["forName", "object", "queue", "using"]),
+            retained: .labeled("using"),
+            owner: .process,
+            until: [Symbol("NotificationCenter", "removeObserver", labels: ["_"])],
+            citation:
+                "https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(forname:object:queue:using:)"
+        ),
+        Retention(
+            "timer-block",
+            call: Symbol("Timer", "scheduledTimer", labels: ["withTimeInterval", "repeats", "block"], isStatic: true),
+            retained: .labeled("block"),
+            owner: .process,
+            until: [Symbol("Timer", "invalidate", labels: [])],
+            citation:
+                "https://developer.apple.com/documentation/foundation/timer/scheduledtimer(withtimeinterval:repeats:block:)"
+        ),
+        Retention(
+            "timer-target",
+            call: Symbol(
+                "Timer",
+                "scheduledTimer",
+                labels: ["timeInterval", "target", "selector", "userInfo", "repeats"],
+                isStatic: true
+            ),
+            retained: .labeled("target"),
+            owner: .process,
+            until: [Symbol("Timer", "invalidate", labels: [])],
+            citation:
+                "https://developer.apple.com/documentation/foundation/timer/scheduledtimer(timeinterval:target:selector:userinfo:repeats:)"
+        ),
+        Retention(
+            "display-link-target",
+            call: Symbol("CADisplayLink", "init", labels: ["target", "selector"]),
+            retained: .labeled("target"),
+            owner: .result,
+            until: [Symbol("CADisplayLink", "invalidate", labels: [])],
+            citation: "https://developer.apple.com/documentation/quartzcore/cadisplaylink/init(target:selector:)"
+        ),
+        Retention(
+            "dispatch-source-handler",
+            call: Symbol("DispatchSourceProtocol", "setEventHandler"),
+            retained: .labeled("handler"),
+            owner: .receiver,
+            until: [Symbol("DispatchSourceProtocol", "cancel", labels: [])],
+            citation:
+                "https://developer.apple.com/documentation/dispatch/dispatchsourceprotocol/seteventhandler(qos:flags:handler:)"
+        ),
+        Retention(
+            "stream-termination",
+            call: Symbol("AsyncStream.Continuation", "onTermination"),
+            retained: .argument(0),
+            owner: .receiver,
+            citation: "https://developer.apple.com/documentation/swift/asyncstream/continuation/ontermination"
+        ),
+        Retention(
+            "url-session-delegate",
+            call: Symbol("URLSession", "init", labels: ["configuration", "delegate", "delegateQueue"]),
+            retained: .labeled("delegate"),
+            owner: .result,
+            until: [
+                Symbol("URLSession", "invalidateAndCancel", labels: []),
+                Symbol("URLSession", "finishTasksAndInvalidate", labels: []),
+            ],
+            citation:
+                "https://developer.apple.com/documentation/foundation/urlsession/init(configuration:delegate:delegatequeue:)"
+        ),
+        Retention(
+            "publisher-sink",
+            call: Symbol("Publisher", "sink"),
+            retained: .argument(0),
+            owner: .result,
+            until: [Symbol("AnyCancellable", "cancel", labels: [])],
+            citation: "https://developer.apple.com/documentation/combine/publisher/sink(receivevalue:)"
+        ),
+        Retention(
+            "publisher-assign",
+            call: Symbol("Publisher", "assign", labels: ["to", "on"]),
+            retained: .labeled("on"),
+            owner: .result,
+            until: [Symbol("AnyCancellable", "cancel", labels: [])],
+            citation: "https://developer.apple.com/documentation/combine/publisher/assign(to:on:)"
+        ),
+        Retention(
+            "key-value-observation",
+            call: Symbol("NSObject", "observe", labels: ["_", "options", "changeHandler"]),
+            retained: .labeled("changeHandler"),
+            owner: .result,
+            until: [Symbol("NSKeyValueObservation", "invalidate", labels: [])],
+            citation: "https://developer.apple.com/documentation/swift/using-key-value-observing-in-swift"
+        ),
+        Retention(
+            "task-operation",
+            call: Symbol("Task", "init"),
+            retained: .argument(0),
+            owner: .process,
+            citation: "https://developer.apple.com/documentation/swift/task/init(priority:operation:)"
+        ),
+    ]
+
+    // MARK: - Mutual exclusion
+
+    public static let exclusions: [Exclusion] = [
+        nsLocking(
+            "nslock",
+            type: "NSLock",
+            reentrant: false,
+            citation: "https://developer.apple.com/documentation/foundation/nslocking/withlock(_:)"
+        ),
+        nsLocking(
+            "nsrecursivelock",
+            type: "NSRecursiveLock",
+            reentrant: true,
+            citation: "https://developer.apple.com/documentation/foundation/nsrecursivelock"
+        ),
+        nsLocking(
+            "nscondition",
+            type: "NSCondition",
+            reentrant: false,
+            citation: "https://developer.apple.com/documentation/foundation/nscondition"
+        ),
+        pairedFunctions(
+            "os-unfair-lock",
+            acquire: "os_unfair_lock_lock",
+            release: "os_unfair_lock_unlock",
+            reentrant: false,
+            citation: "https://developer.apple.com/documentation/os/1646466-os_unfair_lock_lock"
+        ),
+        Exclusion(
+            "os-allocated-unfair-lock",
+            lockType: "OSAllocatedUnfairLock",
+            acquire: [Symbol("OSAllocatedUnfairLock", "lock", labels: [])],
+            release: [Symbol("OSAllocatedUnfairLock", "unlock", labels: [])],
+            scoped: [
+                Symbol("OSAllocatedUnfairLock", "withLock", labels: ["_"]),
+                Symbol("OSAllocatedUnfairLock", "withLockUnchecked", labels: ["_"]),
+            ],
+            lock: .receiver,
+            citation: "https://developer.apple.com/documentation/os/osallocatedunfairlock"
+        ),
+        Exclusion(
+            "mutex",
+            lockType: "Mutex",
+            scoped: [
+                Symbol("Mutex", "withLock", labels: ["_"]), Symbol("Mutex", "withLockIfAvailable", labels: ["_"]),
+            ],
+            lock: .receiver,
+            citation: "https://developer.apple.com/documentation/synchronization/mutex"
+        ),
+        pairedFunctions(
+            "pthread-mutex",
+            acquire: "pthread_mutex_lock",
+            release: "pthread_mutex_unlock",
+            reentrant: false,
+            citation: manPage("man3/pthread_mutex_lock.3")
+        ),
+        pairedFunctions(
+            "objc-sync",
+            acquire: "objc_sync_enter",
+            release: "objc_sync_exit",
+            reentrant: true,
+            citation: "https://developer.apple.com/documentation/objectivec/1418722-objc_sync_enter"
+        ),
+    ]
+
+    // MARK: - Serial queues
+
+    public static let serialQueues: [SerialQueue] = [
+        SerialQueue(
+            "dispatch-serial-queue",
+            initializers: [Symbol("DispatchQueue", "init")],
+            constants: [Symbol("DispatchQueue", "main", isStatic: true)],
+            runs: [Symbol("DispatchQueue", "sync"), Symbol("DispatchQueue", "async")],
+            citation: "https://developer.apple.com/documentation/dispatch/dispatchqueue/attributes"
+        )
+    ]
+
+    // MARK: - Confinement
+
+    public static let confinements: [Confinement] = [
+        Confinement(
+            "dispatch-precondition",
+            call: .function("dispatchPrecondition", labels: ["condition"]),
+            to: .queue(.labeled("condition")),
+            citation: "https://developer.apple.com/documentation/dispatch/dispatchprecondition(condition:)"
+        ),
+        Confinement(
+            "main-actor-assert",
+            call: Symbol("MainActor", "assertIsolated", isStatic: true),
+            to: .main,
+            citation: "https://developer.apple.com/documentation/swift/mainactor/assertisolated(_:file:line:)"
+        ),
+        Confinement(
+            "main-actor-precondition",
+            call: Symbol("MainActor", "preconditionIsolated", isStatic: true),
+            to: .main,
+            citation: "https://developer.apple.com/documentation/swift/mainactor/preconditionisolated(_:file:line:)"
+        ),
+        Confinement(
+            "main-actor-assume",
+            call: Symbol("MainActor", "assumeIsolated", isStatic: true),
+            to: .main,
+            citation: "https://developer.apple.com/documentation/swift/mainactor/assumeisolated(_:file:line:)"
+        ),
+        Confinement(
+            "actor-assert",
+            call: Symbol("Actor", "assertIsolated"),
+            to: .actor(.receiver),
+            citation: "https://developer.apple.com/documentation/swift/actor/assertisolated(_:file:line:)"
+        ),
+        Confinement(
+            "actor-precondition",
+            call: Symbol("Actor", "preconditionIsolated"),
+            to: .actor(.receiver),
+            citation: "https://developer.apple.com/documentation/swift/actor/preconditionisolated(_:file:line:)"
+        ),
+        Confinement(
+            "unfair-lock-owner",
+            call: .function("os_unfair_lock_assert_owner", labels: ["_"]),
+            to: .lockOwner(.argument(0)),
+            citation: "https://developer.apple.com/documentation/os/1646492-os_unfair_lock_assert_owner"
+        ),
+        Confinement(
+            "main-thread-condition",
+            call: Symbol("Thread", "isMainThread", isStatic: true),
+            to: .main,
+            citation: "https://developer.apple.com/documentation/foundation/thread/ismainthread"
+        ),
+    ]
+
+    // MARK: - Shapes
+
+    /// A page of the iOS manual pages.
+    static func manPage(_ page: String) -> String {
+        "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/" + page
+            + ".html"
+    }
+
+    /// A C library handle: returned by `acquire`, ended by passing it to `release`.
+    static func posixHandle(_ id: String, acquire: [Symbol], release: [Symbol], page: String) -> Lifetime {
+        Lifetime(id, acquire: acquire, held: .result, release: release, released: .argument(0), citation: manPage(page))
+    }
+
+    /// A lock taken and released by free functions on its address: still held at a path out, every later
+    /// acquisition waits forever.
+    static func heldLock(_ id: String, acquire: String, release: String, citation: String) -> Lifetime {
+        Lifetime(
+            id,
+            acquire: [.function(acquire, labels: ["_"])],
+            held: .argument(0),
+            release: [.function(release, labels: ["_"])],
+            released: .argument(0),
+            consequence: .deadlock,
+            citation: citation
+        )
+    }
+
+    /// A Foundation lock (`NSLocking`): `lock()` and `unlock()` on it, or `withLock` around a closure.
+    static func nsLocking(_ id: String, type: String, reentrant: Bool, citation: String) -> Exclusion {
+        Exclusion(
+            id,
+            lockType: type,
+            acquire: [Symbol(type, "lock", labels: [])],
+            release: [Symbol(type, "unlock", labels: [])],
+            scoped: [Symbol("NSLocking", "withLock", labels: ["_"])],
+            lock: .receiver,
+            reentrant: reentrant,
+            citation: citation
+        )
+    }
+
+    /// A lock taken and released by free functions on its address.
+    static func pairedFunctions(
+        _ id: String,
+        acquire: String,
+        release: String,
+        reentrant: Bool,
+        citation: String
+    ) -> Exclusion {
+        Exclusion(
+            id,
+            lockType: nil,
+            acquire: [.function(acquire, labels: ["_"])],
+            release: [.function(release, labels: ["_"])],
+            lock: .argument(0),
+            reentrant: reentrant,
+            citation: citation
+        )
+    }
+
+    /// Every symbol the catalog names, sorted: what a rule checks a call against first.
+    public static let symbols: [Symbol] = {
+        var all: Set<Symbol> = []
+        for entry in lifetimes { all.formUnion(entry.acquire + entry.release) }
+        for entry in retentions { all.insert(entry.call); all.formUnion(entry.until) }
+        for entry in exclusions { all.formUnion(entry.acquire + entry.release + entry.scoped) }
+        for entry in serialQueues { all.formUnion(entry.initializers + entry.constants + entry.runs) }
+        for entry in confinements { all.insert(entry.call) }
+        return all.sorted()
+    }()
+
+    /// The base names of ``symbols``: a call whose name is not among them is no primitive.
+    public static let names: Set<String> = Set(symbols.map(\.name))
+}

@@ -26,6 +26,7 @@ private struct Probe: ParsableCommand {
         #expect(probe.rules.rules == nil)
         #expect(probe.cache.cachePath == nil && !probe.cache.noCache)
         #expect(!probe.index.requested)
+        #expect(probe.index.identity == .syntactic && !probe.index.required)
         #expect(probe.experimental.embeddings == nil && probe.experimental.deprecations.isEmpty)
     }
 
@@ -47,6 +48,17 @@ private struct Probe: ParsableCommand {
         #expect(probe.index.requested && probe.index.indexStorePath == "store")
         #expect(probe.experimental.embeddings == .confidence && probe.experimental.embeddingBundle == "m")
         #expect(probe.input.deprecations.isEmpty && probe.experimental.deprecations.isEmpty)
+    }
+
+    @Test func `--identity index requires the index store; syntactic accepts the source's proof`() throws {
+        let strict = try Probe.parse(["--identity", "index"])
+        #expect(strict.index.identity == .index && strict.index.required && strict.index.requested)
+        let lenient = try Probe.parse(["--identity", "syntactic", "--index-store"])
+        #expect(lenient.index.identity == .syntactic && !lenient.index.required && lenient.index.requested)
+        #expect(throws: (any Error).self) { try Probe.parse(["--identity", "guess"]) }
+        let message = IndexOptions.missingIndex("arcleak", reason: "no store under .build")
+        #expect(message.hasPrefix("arcleak: --identity index needs the compiler's index store"))
+        #expect(message.contains("no store under .build") && message.contains("--identity syntactic"))
     }
 
     @Test func `the old spellings still work and are reported as deprecated`() throws {
@@ -101,7 +113,7 @@ private struct Probe: ParsableCommand {
             "--format", "--relative-to", "--strict", "--baseline", "--write-baseline", "--report-new-since",
             "--verbose",
             "--quiet", "--timings", "--rules", "--cache-path", "--no-cache", "--index-store", "--index-store-path",
-            "--index-store-build", "--experimental-embeddings", "--embedding-bundle",
+            "--index-store-build", "--identity", "--experimental-embeddings", "--embedding-bundle",
         ] {
             #expect(help.contains(option + " ") || help.contains(option + "\n"), "\(option) missing from help")
         }
