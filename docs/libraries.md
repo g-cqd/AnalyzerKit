@@ -77,10 +77,11 @@ spelling and an identity.
 
 | API | Answers |
 | --- | --- |
-| `FactsCache<Facts>` | per-file facts keyed by path and fingerprint, written with AemiJSON, failing open on a missing, foreign or corrupt file |
+| `CacheLocation`, `CacheIdentity` | where the facts cache lives (`--cache-path`, else the user cache directory, per workspace, capped at 512 MiB) and what invalidates it (the tool, its version and its build) |
+| `FactsStore` | the LMDB store behind it: per-file facts keyed by path and content fingerprint, failing open on a missing, foreign or corrupt entry |
 | `CorpusScanner.scan` | canonicalize, read, fingerprint, reuse or extract in parallel (bounded by Aemi's `mapConcurrently`), prune, persist |
 
-`SourceCorpus` builds on Aemi's `AemiKernel` and `AemiIO`; `CorpusScan` adds `AemiRuntime` and AemiJSON.
+`SourceCorpus` builds on Aemi's `AemiKernel` and `AemiIO`; `CorpusScan` adds `AemiRuntime`, AemiJSON and LMDB.
 
 ## Library: `ReportSupport`
 
@@ -157,11 +158,11 @@ What the family's tools take from analyzerkit, in the order a run uses it (fchec
 2. **Configuration.** `SharedConfiguration.resolve` with the tool's `SharedConfiguration.Tool` (its file name and keys),
    then the tool's own `Decodable` on the merged JSON; a failure is exit 78.
 3. **Corpus.** `ProjectLayout.discover` and `ProjectClassification.load` (`ProjectModel`) for regions, platforms and
-   targets; `CorpusScanner.scan` (`CorpusScan`) to read, fingerprint and cache each file's facts in a `FactsCache`.
+   targets; `CorpusScanner.scan` (`CorpusScan`) to read, fingerprint and cache each file's facts under a `CacheLocation`.
 4. **Analysis.** The tool's own rules over swift-syntax, with `ControlFlow` for path analysis and `Suppression` for its
    comment directives.
-5. **Report.** `ReportScope` for `--only`, `FindingBaseline` for `--baseline`, and `ToolReport` to render xcode, JSON
-   or SARIF with the shared envelope; `RunOutcome` decides the exit status.
+5. **Report.** `ReportScope` for `--only`, `FindingBaseline` for `--baseline`, and a `ToolReport` conformance to render xcode,
+   JSON or SARIF with the shared envelope; `RunOutcome` decides the exit status.
 
 A tool that follows these steps gets the shared contract ([analyzer contract](analyzer-contract.md)) without code of its
 own for it, and swift-ci can run it from its tool lock.
