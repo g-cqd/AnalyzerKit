@@ -104,19 +104,56 @@ extension ProjectClassification {
             let external = dependencies.flatMap(libraries(of:))
             for resolved in targets {
                 let target = resolved.target
-                if let names = resolved.dependencies {
-                    for name in names { if let dependency = byName[name] { edges.append((target, dependency)) } }
-                } else {
-                    // SwiftPM lets nothing depend on a test target.
+                guard let names = resolved.dependencies, package.localDependencies != nil else {
+                    // Not literal: every non-test target of its package (SwiftPM lets nothing depend on a test
+                    // target), and every library of every local package it may use.
                     for other in targets where other.target != target && !other.target.isTest {
                         edges.append((target, other.target))
                     }
+                    for dependency in external { edges.append((target, dependency)) }
+                    continue
                 }
-                for dependency in external { edges.append((target, dependency)) }
+                var uses = resolved.products
+                for name in names {
+                    if let dependency = byName[name] {
+                        edges.append((target, dependency))
+                    } else {
+                        // A bare name no target of the package has: a product of a dependency, by name.
+                        uses.append(ProductUse(name: name, package: ""))
+                    }
+                }
+                for use in uses {
+                    for dependency in productTargets(use, of: package, dependencies: dependencies) {
+                        edges.append((target, dependency))
+                    }
+                }
             }
         }
         if projects.count > 1 {
             incomplete.append("\(projects.count) Xcode projects: what links one to another is not read")
+        }
+        func productTargets(_ use: ProductUse, of package: Package, dependencies: [String]) -> [ProjectTarget] {
+            // The local packages it can name: by identity, or any for a bare name. None: a remote package, whose code
+            // is not in the project.
+            let candidates = dependencies.filter { directory in
+                use.package.isEmpty || package.dependencyIdentities[directory] == use.package.lowercased()
+            }
+            var found: [ProjectTarget] = []
+            for directory in candidates {
+                guard let candidate = packages[directory], let targets = candidate.targets else { continue }
+                guard let products = candidate.products else {
+                    // Its products are not literal: any of its libraries.
+                    found += libraries(of: directory)
+                    continue
+                }
+                guard let names = products[use.name] else {
+                    // Named by identity but without that product: what it means is not known, so all of its libraries.
+                    if !use.package.isEmpty { found += libraries(of: directory) }
+                    continue
+                }
+                found += targets.map(\.target).filter { !$0.isTest && names.contains($0.name) }
+            }
+            return found
         }
         for project in projects {
             guard let model = project.model else {

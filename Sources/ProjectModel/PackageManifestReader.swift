@@ -9,9 +9,17 @@ struct DeclaredPackageTarget: Sendable, Equatable {
     var path: String?
     var sources: [String]?
     var exclude: [String]
-    /// The targets of the same package it depends on, by name; nil when its `dependencies:` is not literal. Products of
-    /// other packages are left out.
+    /// The names it depends on: `"Name"`, `.target(name:)` and `.byName(name:)`, a target of the same package or, when
+    /// none has the name, a product of a dependency; nil when its `dependencies:` is not literal.
     var dependencies: [String]? = []
+    /// The `.product(name:package:)` it depends on; empty when `dependencies` is nil.
+    var products: [ProductUse] = []
+}
+
+/// A `.product(name:package:)` dependency: a product of another package, by name and package identity.
+struct ProductUse: Sendable, Equatable, Hashable {
+    var name: String
+    var package: String
 }
 
 /// Reads a `Package.swift` as syntax, never running it (ADR-0024 item 2).
@@ -107,7 +115,12 @@ public enum PackageManifestReader {
                 }
                 target.path = path
             case "dependencies":
-                target.dependencies = dependencies(argument.expression)
+                if let read = dependencies(argument.expression) {
+                    target.dependencies = read.names
+                    target.products = read.products
+                } else {
+                    target.dependencies = nil
+                }
             case "sources", "exclude":
                 guard let list = literals(argument.expression) else {
                     return .failure(
@@ -122,12 +135,13 @@ public enum PackageManifestReader {
         return .success(target)
     }
 
-    /// The same-package target names of a `dependencies:` list: `"Name"`, `.target(name:)`, `.byName(name:)`, with or
-    /// without a `condition:`; `.product(…)` names another package's product and is left out. Nil when an element is
-    /// none of these.
-    private static func dependencies(_ expression: ExprSyntax) -> [String]? {
+    /// The names of a `dependencies:` list (`"Name"`, `.target(name:)`, `.byName(name:)`) and its
+    /// `.product(name:package:)` uses, with or without a `condition:`. Nil when an element is none of these, or a name
+    /// is not a literal.
+    private static func dependencies(_ expression: ExprSyntax) -> (names: [String], products: [ProductUse])? {
         guard let array = expression.as(ArrayExprSyntax.self) else { return nil }
         var names: [String] = []
+        var products: [ProductUse] = []
         for element in array.elements {
             if let name = literal(element.expression) {
                 names.append(name)
@@ -138,7 +152,14 @@ public enum PackageManifestReader {
             else { return nil }
             switch member.declName.baseName.text {
             case "product":
-                continue
+                guard
+                    let name = call.arguments.first(where: { $0.label?.text == "name" }).flatMap({
+                        literal($0.expression)
+                    }),
+                    let package = call.arguments.first(where: { $0.label?.text == "package" })
+                        .flatMap({ literal($0.expression) })
+                else { return nil }
+                products.append(ProductUse(name: name, package: package))
             case "target", "byName":
                 guard let argument = call.arguments.first(where: { $0.label?.text == "name" }),
                     let name = literal(argument.expression)
@@ -148,7 +169,65 @@ public enum PackageManifestReader {
                 return nil
             }
         }
-        return names
+        return (names, products)
+    }
+
+    /// The targets of each product a manifest declares (`.library`, `.executable`, `.plugin`, with literal `name:` and
+    /// `targets:`); empty without `products:`. Nil when they cannot be known without running the manifest.
+    static func products(_ source: String) -> [String: [String]]? {
+        let tree = Parser.parse(source: source)
+        guard !tree.hasError else { return nil }
+        let finder = PackageCallFinder(viewMode: .sourceAccurate)
+        finder.walk(tree)
+        guard finder.mutation == nil, finder.calls.count == 1, let call = finder.calls.first else { return nil }
+        guard let argument = call.arguments.first(where: { $0.label?.text == "products" }) else { return [:] }
+        guard let list = argument.expression.as(ArrayExprSyntax.self) else { return nil }
+        var products: [String: [String]] = [:]
+        for element in list.elements {
+            guard let product = element.expression.as(FunctionCallExprSyntax.self),
+                let name = product.arguments.first(where: { $0.label?.text == "name" }).flatMap({
+                    literal($0.expression)
+                }),
+                let targets = product.arguments.first(where: { $0.label?.text == "targets" })
+                    .flatMap({ literals($0.expression) })
+            else { return nil }
+            products[name, default: []] += targets
+        }
+        return products
+    }
+
+    /// The identities of the local packages a manifest depends on, by directory as spelled: the `name:` of
+    /// `.package(name:path:)`, else the directory's last component, lowercased as SwiftPM compares identities. Nil when
+    /// ``localDependencies(_:)`` is nil.
+    static func localDependencyIdentities(_ source: String) -> [String: String]? {
+        guard let paths = localDependencies(source) else { return nil }
+        let tree = Parser.parse(source: source)
+        let finder = PackageCallFinder(viewMode: .sourceAccurate)
+        finder.walk(tree)
+        var names: [String: String] = [:]
+        if let call = finder.calls.first,
+            let list = call.arguments.first(where: { $0.label?.text == "dependencies" })?.expression.as(
+                ArrayExprSyntax.self
+            )
+        {
+            for element in list.elements {
+                guard let package = element.expression.as(FunctionCallExprSyntax.self),
+                    let path = package.arguments.first(where: { $0.label?.text == "path" }).flatMap({
+                        literal($0.expression)
+                    }),
+                    let name = package.arguments.first(where: { $0.label?.text == "name" }).flatMap({
+                        literal($0.expression)
+                    })
+                else { continue }
+                names[path] = name.lowercased()
+            }
+        }
+        var identities: [String: String] = [:]
+        for path in paths {
+            let last = path.split(separator: "/").last.map(String.init) ?? path
+            identities[path] = names[path] ?? last.lowercased()
+        }
+        return identities
     }
 
     /// A string literal without interpolation.

@@ -104,6 +104,11 @@ public struct ProjectClassification: Sendable {
         var targets: [ResolvedTarget]?
         /// The canonical directories of the local packages it depends on; nil when not literal.
         var localDependencies: [String]? = nil
+        /// The identity of each local dependency (its `name:`, else its directory's last component, lowercased), by
+        /// canonical directory; what `.product(name:package:)` names it by.
+        var dependencyIdentities: [String: String] = [:]
+        /// The targets of each product it declares; nil when `products:` is not literal.
+        var products: [String: [String]]? = [:]
     }
 
     struct ResolvedTarget: Sendable {
@@ -111,8 +116,10 @@ public struct ProjectClassification: Sendable {
         var root: String
         var sources: [String]?
         var exclude: [String]
-        /// Same-package dependencies by name; nil when the manifest does not spell them literally.
+        /// Dependencies by name (a same-package target, else a dependency's product); nil when not literal.
         var dependencies: [String]? = []
+        /// `.product(name:package:)` dependencies.
+        var products: [ProductUse] = []
     }
 
     struct Project: Sendable {
@@ -146,15 +153,28 @@ public struct ProjectClassification: Sendable {
             let local = PackageManifestReader.localDependencies(source)?.map {
                 ProjectPaths.join(directory, $0)
             }
+            var identities: [String: String] = [:]
+            for (path, identity) in PackageManifestReader.localDependencyIdentities(source) ?? [:] {
+                identities[ProjectPaths.join(directory, path)] = identity
+            }
+            let products = PackageManifestReader.products(source)
             switch PackageManifestReader.read(source) {
             case .unknown(let reason):
                 unknown.append(UnknownProject(path: manifest, reason: reason))
-                packages[directory] = Package(manifest: manifest, targets: nil, localDependencies: local)
+                packages[directory] = Package(
+                    manifest: manifest,
+                    targets: nil,
+                    localDependencies: local,
+                    dependencyIdentities: identities,
+                    products: products
+                )
             case .targets(let declared):
                 packages[directory] = Package(
                     manifest: manifest,
                     targets: declared.compactMap { resolve($0, in: directory, manifest: manifest) },
-                    localDependencies: local
+                    localDependencies: local,
+                    dependencyIdentities: identities,
+                    products: products
                 )
             }
         }
@@ -214,7 +234,8 @@ public struct ProjectClassification: Sendable {
             root: root,
             sources: declared.sources.map { $0.map { ProjectPaths.join(root, $0) } },
             exclude: declared.exclude.map { ProjectPaths.join(root, $0) },
-            dependencies: declared.dependencies
+            dependencies: declared.dependencies,
+            products: declared.products
         )
     }
 

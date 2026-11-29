@@ -42,9 +42,10 @@ import Testing
             try f.file("Tests/UnrelatedTests/U.swift")
             try f.file("Kit/Tests/KitTests/K.swift")
             let classification = try f.classification(of: [kit, app])
-            // `.product(…)` uses are not read: every target of App may use Kit, so every test target of App counts.
+            // AppCore uses Kit's product `KitLib`, whose target is `Kit`: AppTests counts through AppCore; UnrelatedTests
+            // depends on nothing and does not.
             let coverage = classification.testTargetCoverage(covering: kit)
-            #expect(coverage.targets.map(\.name).sorted() == ["AppTests", "KitTests", "UnrelatedTests"])
+            #expect(coverage.targets.map(\.name).sorted() == ["AppTests", "KitTests"])
             #expect(coverage.isComplete)
             // Nothing in Kit depends on App.
             #expect(classification.testTargets(covering: app).map(\.name) == ["AppTests"])
@@ -142,6 +143,90 @@ import Testing
             #expect(coverage.targets.map(\.name) == ["KitTests"])
             #expect(!coverage.isComplete)
             #expect(coverage.incomplete.contains { $0.contains("Tool/Package.swift") })
+        }
+    }
+
+    @Test func `products resolve by package identity, by bare name, and widen where they are not known`() throws {
+        try ProjectFixture.with { f in
+            try f.file(
+                "Package.swift",
+                """
+                // swift-tools-version: 6.0
+                import PackageDescription
+
+                let package = Package(
+                    name: "App",
+                    dependencies: [
+                        .package(path: "Kit"), .package(name: "Shared", path: "Vendor/SharedThing"),
+                        .package(path: "Loose"), .package(url: "https://example.com/remote.git", from: "1.0.0"),
+                    ],
+                    targets: [
+                        .target(name: "UsesOther", dependencies: [.product(name: "Other", package: "kit")]),
+                        .testTarget(name: "UsesOtherTests", dependencies: ["UsesOther"]),
+                        .testTarget(name: "BareNameTests", dependencies: ["KitLib"]),
+                        .testTarget(name: "NamedPackageTests", dependencies: [.product(name: "SharedLib", package: "Shared")]),
+                        .testTarget(name: "LooseTests", dependencies: [.product(name: "Anything", package: "loose")]),
+                        .testTarget(name: "RemoteTests", dependencies: [.product(name: "KitLib", package: "remote")]),
+                    ]
+                )
+                """
+            )
+            try f.file(
+                "Kit/Package.swift",
+                """
+                // swift-tools-version: 6.0
+                import PackageDescription
+
+                let package = Package(
+                    name: "Kit",
+                    products: [.library(name: "KitLib", targets: ["Kit"]), .library(name: "Other", targets: ["Other"])],
+                    targets: [.target(name: "Kit"), .target(name: "Other")]
+                )
+                """
+            )
+            try f.file(
+                "Vendor/SharedThing/Package.swift",
+                """
+                // swift-tools-version: 6.0
+                import PackageDescription
+
+                let package = Package(
+                    name: "SharedThing",
+                    products: [.library(name: "SharedLib", targets: ["Shared"])],
+                    dependencies: [.package(path: "../../Kit")],
+                    targets: [.target(name: "Shared", dependencies: [.product(name: "KitLib", package: "kit")])]
+                )
+                """
+            )
+            // Its products are computed: a use of any of them may reach any of its libraries.
+            try f.file(
+                "Loose/Package.swift",
+                """
+                // swift-tools-version: 6.0
+                import PackageDescription
+
+                let names = ["Anything"]
+                let package = Package(
+                    name: "Loose",
+                    products: names.map { .library(name: $0, targets: ["Loose"]) },
+                    dependencies: [.package(path: "../Kit")],
+                    targets: [.target(name: "Loose", dependencies: [.product(name: "KitLib", package: "kit")])]
+                )
+                """
+            )
+            let kit = try f.file("Kit/Sources/Kit/Kit.swift")
+            let other = try f.file("Kit/Sources/Other/Other.swift")
+            let files = try [
+                "Sources/UsesOther/U.swift", "Tests/UsesOtherTests/T.swift", "Tests/BareNameTests/T.swift",
+                "Tests/NamedPackageTests/T.swift", "Tests/LooseTests/T.swift", "Tests/RemoteTests/T.swift",
+                "Vendor/SharedThing/Sources/Shared/S.swift", "Loose/Sources/Loose/L.swift",
+            ].map { try f.file($0) }
+            let classification = try f.classification(of: files + [kit, other])
+            // Kit's code: through `KitLib` by bare name, through SharedLib (named package `Shared`), through Loose
+            // (whose products are not literal); not through `Other`, not through the remote package's product.
+            let coverage = classification.testTargetCoverage(covering: kit)
+            #expect(coverage.targets.map(\.name).sorted() == ["BareNameTests", "LooseTests", "NamedPackageTests"])
+            #expect(classification.testTargets(covering: other).map(\.name) == ["UsesOtherTests"])
         }
     }
 

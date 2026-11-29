@@ -26,9 +26,12 @@ Nothing at run time can catch such a miss: the build no longer contains the test
 `testTargets(covering:)` returns its targets. Both are the closure (`ReverseClosure.close`) of the targets compiling the
 file under a dependency graph (`dependencyEdges()`) whose every unknown adds edges:
 
-- Package targets: their literal same-package dependencies, or every non-test target of their package when not literal.
-  Every target of a package depends on every non-test target of each local package its manifest depends on, or of every
-  local package when those are not literal: `.product(…)` uses are not read, so the package is the unit.
+- Package targets: their literal dependencies. A name is a same-package target, else a product of a local dependency;
+  `.product(name:package:)` resolves the package by identity (`name:` of `.package(name:path:)`, else the directory's
+  last component, lowercased) and the product to its targets (`products:`). A product of a package whose `products:`
+  is not literal, or that lacks it, stands for all of that package's libraries; a package no local dependency matches is
+  remote, with no code in the project. Targets whose `dependencies:` is not literal, or a manifest whose local
+  dependencies are not, depend on every non-test target of their package and every library of every local package.
 - Xcode targets: `PBXTargetDependency`, and hosts from `TEST_HOST`, `BUNDLE_LOADER` and `TEST_TARGET_NAME` resolved by
   target or product name (`PRODUCT_NAME`); every application of the project when a host is not resolved. Linked
   products resolve to their package through `XCLocalSwiftPackageReference`: that package's non-test targets; a product
@@ -43,6 +46,6 @@ and holds a fixture for each of the four misses.
 
 ## Consequences
 
-- More test targets count than strictly can run the code: every test target of a package that depends on the file's
-  package, every app's test bundles when a host is not resolved. Narrowing is less sharp, never wrong.
+- More test targets count than strictly can run the code where the manifest is not literal, and every app's test bundles
+  count when a host is not resolved. Narrowing is less sharp there, never wrong.
 - Code reached only dynamically (loaded by name, plugins) is outside the model; a consumer says so.
