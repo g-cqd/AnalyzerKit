@@ -21,6 +21,8 @@ public struct TestTargetCoverage: Sendable, Equatable {
 /// The function `Covering.close` of Litmus's `proofs/Litmus/Covering.lean`, round for round: proved exact there
 /// (`Covering.close_exact`: it holds a node if and only if a source is reachable from it), and monotone in the edges
 /// (`Covering.covers_mono`). Litmus's `ProofVectorTests` checks this function against the Lean one on generated graphs.
+// @fc:proof realizes lean:Litmus.Covering.close
+// @fc:proof relies lean:Litmus.Covering.close_exact
 public enum ReverseClosure {
     /// `edges` are `(a, b)` when `a` depends on `b`.
     public static func close<Node: Hashable>(edges: [(Node, Node)], sources: some Sequence<Node>) -> Set<Node> {
@@ -80,6 +82,7 @@ extension ProjectClassification {
     ///   `TEST_TARGET_NAME`, by target or product name), on every application of its project when a host is not
     ///   resolved, on the non-test targets of the local packages whose products it links, and on those of every local
     ///   package when a product's package is not resolved.
+    // @fc:proof relies lean:Litmus.Covering.covers_mono -- unknowns add edges, never remove them
     func dependencyEdges() -> (edges: [(ProjectTarget, ProjectTarget)], incomplete: [String]) {
         var edges: [(ProjectTarget, ProjectTarget)] = []
         var incomplete: [String] = []
