@@ -49,9 +49,35 @@ public struct FunctionAccesses: Sendable {
 extension Summaries {
     /// The accesses of the function `key`, walked with the final summaries.
     public func accesses(of key: FunctionKey, in corpus: Program) -> FunctionAccesses? {
-        guard let declaration = corpus.functions[key], let body = declaration.body,
-            let converter = corpus.converters[declaration.path]
-        else { return nil }
+        accesses(of: [key], in: corpus)[key]
+    }
+
+    /// The accesses of the functions `keys`, one file parsed at a time.
+    public func accesses(of keys: [FunctionKey], in corpus: Program) -> [FunctionKey: FunctionAccesses] {
+        var result: [FunctionKey: FunctionAccesses] = [:]
+        for (path, group) in corpus.byFile(keys) {
+            let file = corpus.parse(path)
+            for key in group {
+                guard let declaration = corpus.functions[key], let body = file.body(of: declaration) else { continue }
+                result[key] = accesses(
+                    of: key,
+                    declaration: declaration,
+                    body: body,
+                    converter: file.converter,
+                    in: corpus
+                )
+            }
+        }
+        return result
+    }
+
+    private func accesses(
+        of key: FunctionKey,
+        declaration: FunctionDeclaration,
+        body: CodeBlockSyntax,
+        converter: SourceLocationConverter,
+        in corpus: Program
+    ) -> FunctionAccesses {
         let callersHold = heldByCallers[key] ?? []
         var walker = BodyWalker(
             corpus: corpus,

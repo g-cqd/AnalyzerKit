@@ -58,7 +58,10 @@ struct FunctionDeclaration {
     let isFilePrivate: Bool
     /// A computed property's getter, called by naming the property.
     var isGetter = false
-    let body: CodeBlockSyntax?
+    /// Where its body is: the UTF-8 offset of its declaration (a function) or binding (a getter) in the file's active
+    /// source; nil without a body. Bodies are parsed again when walked (``Program/parse(_:)``), so no syntax tree
+    /// outlives the walk of its file.
+    let location: Int?
     let path: String
 }
 
@@ -84,8 +87,8 @@ public struct Program {
     /// How many times each name is referenced in the sources (an identifier in an expression, not a declaration's
     /// name): a function every reference of which is a resolved call has no caller the summaries did not see.
     var references: [String: Int] = [:]
-    /// Each file's line table, for the positions of accesses.
-    var converters: [String: SourceLocationConverter] = [:]
+    /// Each file's source with its inactive `#if` clauses blanked: what its functions' bodies are parsed from again.
+    var activeSources: [String: String] = [:]
     /// Types whose code runs isolated, one call at a time between suspensions: `actor` for an actor, or the global
     /// actor (`MainActor`, or a `@globalActor` type of the sources) the type is annotated with.
     public private(set) var isolation: [String: String] = [:]
@@ -116,7 +119,7 @@ public struct Program {
                 walked = tree
             }
             collector.walk(walked)
-            converters[path] = SourceLocationConverter(fileName: path, tree: walked)
+            activeSources[path] = walked.description
             types.formUnion(collector.types)
             for (type, list) in collector.members {
                 members[type, default: [:]].merge(list) { first, _ in first }
@@ -143,11 +146,26 @@ public struct Program {
         }
     }
 
+    /// The parsed active source of `path`: its functions' bodies by ``FunctionDeclaration/location``, and its line
+    /// table. Held only while one file's functions are walked.
+    func parse(_ path: String) -> ParsedFile {
+        let tree = Parser.parse(source: activeSources[path] ?? "")
+        let finder = BodyFinder(viewMode: .sourceAccurate)
+        finder.walk(tree)
+        return ParsedFile(bodies: finder.bodies, converter: SourceLocationConverter(fileName: path, tree: tree))
+    }
+
+    /// The keys of `keys` grouped by their file, files sorted, keys sorted within each.
+    func byFile(_ keys: some Sequence<FunctionKey>) -> [(path: String, keys: [FunctionKey])] {
+        let grouped = Dictionary(grouping: keys) { functions[$0]?.path ?? "" }
+        return grouped.keys.sorted().map { ($0, grouped[$0]!.sorted()) }
+    }
+
     /// The instance methods of `type` the sources give a body, sorted: what a rule over a type's methods walks.
     public func methods(of type: String) -> [FunctionKey] {
         functions.keys.filter { key in
             guard key.type == type, let declaration = functions[key] else { return false }
-            return !declaration.isStatic && !declaration.isGetter && declaration.body != nil
+            return !declaration.isStatic && !declaration.isGetter && declaration.location != nil
         }
         .sorted()
     }
@@ -343,14 +361,14 @@ private final class DeclarationCollector: SyntaxVisitor {
         guard let type = stack.last, node.parent?.is(MemberBlockItemSyntax.self) == true else { return .skipChildren }
         for binding in node.bindings {
             guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
-            if let getter = Self.getterBody(binding.accessorBlock) {
+            if Self.getterBody(binding.accessorBlock) != nil {
                 // A computed property: its getter is a function named by the property.
                 var declaration = FunctionDeclaration(
                     key: FunctionKey(type: type, name: name, labels: []),
                     parameters: [],
                     isStatic: node.modifiers.contains { ["static", "class"].contains($0.name.text) },
                     isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
-                    body: getter,
+                    location: binding.position.utf8Offset,
                     path: path
                 )
                 declaration.isGetter = true
@@ -388,7 +406,7 @@ private final class DeclarationCollector: SyntaxVisitor {
                 parameters: parameters,
                 isStatic: isStatic,
                 isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
-                body: node.body,
+                location: node.body == nil ? nil : node.position.utf8Offset,
                 path: path
             )
         )
@@ -482,6 +500,34 @@ private final class ReferenceCounter: SyntaxVisitor {
     var references: [String: Int] = [:]
     override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
         references[node.baseName.text, default: 0] += 1
+        return .skipChildren
+    }
+}
+
+/// One file parsed again for a walk.
+struct ParsedFile {
+    let bodies: [Int: CodeBlockSyntax]
+    let converter: SourceLocationConverter
+
+    func body(of declaration: FunctionDeclaration) -> CodeBlockSyntax? {
+        declaration.location.flatMap { bodies[$0] }
+    }
+}
+
+/// Finds the bodies ``DeclarationCollector`` located: functions by their declaration's offset, getters by their
+/// binding's.
+private final class BodyFinder: SyntaxVisitor {
+    var bodies: [Int: CodeBlockSyntax] = [:]
+
+    override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        if let body = node.body { bodies[node.position.utf8Offset] = body }
+        return .skipChildren
+    }
+
+    override func visit(_ node: PatternBindingSyntax) -> SyntaxVisitorContinueKind {
+        if let getter = DeclarationCollector.getterBody(node.accessorBlock) {
+            bodies[node.position.utf8Offset] = getter
+        }
         return .skipChildren
     }
 }

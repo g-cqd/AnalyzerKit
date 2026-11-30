@@ -304,6 +304,7 @@ struct BodyWalker {
 
     static func summarize(
         _ declaration: FunctionDeclaration,
+        body: CodeBlockSyntax?,
         corpus: Program,
         summaries: [FunctionKey: FunctionSummary]
     ) -> (summary: FunctionSummary, callees: Set<FunctionKey>, callSites: [(callee: FunctionKey, held: Set<Region>)]) {
@@ -312,7 +313,7 @@ struct BodyWalker {
             summaries: summaries,
             resolver: Resolver(corpus: corpus, declaration: declaration)
         )
-        if let body = declaration.body {
+        if let body {
             let end = walker.walk(body.statements, held: [])
             // `{ expr }`: a single expression is the returned value.
             if body.statements.count == 1, let expression = body.statements.first?.item.as(ExprSyntax.self) {

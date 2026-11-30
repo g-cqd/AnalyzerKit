@@ -110,8 +110,9 @@ public struct Summaries: Sendable {
     public init(_ corpus: Program) {
         var current: [FunctionKey: FunctionSummary] = [:]
         var dependents: [FunctionKey: Set<FunctionKey>] = [:]
-        // Every function in the first round; afterwards only those calling one whose summary changed, each round
-        // computed from the previous round's summaries, in key order.
+        // Every function in the first round; afterwards only those calling one whose summary changed. Each round is
+        // computed from the previous round's summaries only, so the order within a round does not matter: it walks one
+        // file at a time, parsed again and released.
         var pending = corpus.functionKeys
         var changed: Set<FunctionKey> = []
         var round = 0
@@ -119,12 +120,20 @@ public struct Summaries: Sendable {
             round += 1
             var next = current
             changed = []
-            for key in pending {
-                guard let declaration = corpus.functions[key] else { continue }
-                let (summary, callees, _) = BodyWalker.summarize(declaration, corpus: corpus, summaries: current)
-                for callee in callees { dependents[callee, default: []].insert(key) }
-                next[key] = summary
-                if current[key] != summary { changed.insert(key) }
+            for (path, keys) in corpus.byFile(pending) {
+                let file = corpus.parse(path)
+                for key in keys {
+                    guard let declaration = corpus.functions[key] else { continue }
+                    let (summary, callees, _) = BodyWalker.summarize(
+                        declaration,
+                        body: file.body(of: declaration),
+                        corpus: corpus,
+                        summaries: current
+                    )
+                    for callee in callees { dependents[callee, default: []].insert(key) }
+                    next[key] = summary
+                    if current[key] != summary { changed.insert(key) }
+                }
             }
             current = next
             var affected: Set<FunctionKey> = []
@@ -136,10 +145,17 @@ public struct Summaries: Sendable {
         rounds = round
         // One more walk with the final summaries, for the regions held at each call.
         var sites: [FunctionKey: [Set<Region>]] = [:]
-        for key in corpus.functionKeys {
-            guard let declaration = corpus.functions[key] else { continue }
-            for site in BodyWalker.summarize(declaration, corpus: corpus, summaries: current).callSites {
-                sites[site.callee, default: []].append(site.held)
+        for (path, keys) in corpus.byFile(corpus.functionKeys) {
+            let file = corpus.parse(path)
+            for key in keys {
+                guard let declaration = corpus.functions[key] else { continue }
+                let walked = BodyWalker.summarize(
+                    declaration,
+                    body: file.body(of: declaration),
+                    corpus: corpus,
+                    summaries: current
+                )
+                for site in walked.callSites { sites[site.callee, default: []].append(site.held) }
             }
         }
         var held: [FunctionKey: Set<Region>] = [:]
