@@ -336,7 +336,10 @@ struct BodyWalker {
             }
             held = walk(item.item, held: held)
         }
+        let wasDeferred = recording?.inDefer ?? false
+        recording?.inDefer = true
         for body in deferred.reversed() { held = walk(body.statements, held: held) }
+        recording?.inDefer = wasDeferred
         return held
     }
 

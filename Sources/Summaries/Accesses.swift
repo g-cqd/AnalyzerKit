@@ -31,6 +31,11 @@ public struct Access: Hashable, Sendable {
     /// before it, a local derived from the read. A read of the same section as the write is current, so only the
     /// reads of earlier sections are listed.
     public let dependsOn: Set<Int>
+    /// For a write, the reads it runs after an exit on (a `guard`, an `if … { return }`), in any section: what it
+    /// backs off on.
+    public let guardedBy: Set<Int>
+    /// Whether it is in a `defer` body: it runs when the function leaves.
+    public let isDeferred: Bool
 }
 
 /// Where a function's sections end: a lock released or an `await`.
@@ -139,6 +144,8 @@ struct AccessRecording {
     var accesses: [Access] = []
     var boundaries: [SectionBoundary] = []
     var opaqueCalls: [OpaqueCall] = []
+    /// Whether the walk is in a `defer` body.
+    var inDefer = false
     var section = 0
     /// The next section's number: sections are numbered in the order they start.
     var nextSection = 1
@@ -169,7 +176,9 @@ struct AccessRecording {
                 column: location.column,
                 section: section,
                 held: Set(held),
-                dependsOn: kind == .write ? current : []
+                dependsOn: kind == .write ? current : [],
+                guardedBy: kind == .write ? guards.reduce(into: Set<Int>()) { $0.formUnion($1) } : [],
+                isDeferred: inDefer
             )
         )
         return id
