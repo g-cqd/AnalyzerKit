@@ -1,11 +1,14 @@
-/// Scalable reachability index over a directed graph: condenses strongly connected components via iterative Tarjan
-/// SCC, assigns `k` deterministic randomized topological post-order intervals (GRAIL), and answers `canReach(from:to:)`
-/// in O(1) for almost all non-reachable pairs and O(V + E) worst case on the condensed DAG with interval pruning.
+internal import AemiKernel
+
+/// Scalable reachability index over a directed graph: condenses strongly connected components via
+/// `AemiKernel.StronglyConnectedComponents`, assigns `k` deterministic randomized topological post-order intervals
+/// (GRAIL), and answers `canReach(from:to:)` in O(1) for almost all non-reachable pairs and O(V + E) worst case on the
+/// condensed DAG with interval pruning.
 ///
 /// Reference: H. Yildirim, V. Chaoji, M. J. Zaki, *GRAIL: Scalable Reachability Index for Large Graphs*, VLDB 2010.
 ///
 /// Deterministic: SCC condensation sorts nodes and edges canonically, and the `k` label traversals use fixed seeded
-/// permutations (SplitMix64) so identical graphs always produce identical indexes and answers.
+/// permutations (`AemiKernel.SplitMix64`) so identical graphs always produce identical indexes and answers.
 public struct ReachabilityIndex: Sendable {
     /// Number of nodes in the original graph (`0..<nodeCount`).
     public let nodeCount: Int
@@ -50,57 +53,12 @@ public struct ReachabilityIndex: Sendable {
             sortedAdj[u] = list
         }
 
-        // 2. Iterative Tarjan SCC.
-        var disc = [Int](repeating: -1, count: self.nodeCount)
-        var low = [Int](repeating: 0, count: self.nodeCount)
-        var onStack = [Bool](repeating: false, count: self.nodeCount)
-        var tarjanStack: [Int] = []
-        var time = 0
-        var sccOf = [Int](repeating: -1, count: self.nodeCount)
-        var sccCount = 0
-
-        for start in 0..<self.nodeCount where disc[start] == -1 {
-            var dfs: [(node: Int, edgeIdx: Int)] = [(start, 0)]
-            disc[start] = time
-            low[start] = time
-            time += 1
-            tarjanStack.append(start)
-            onStack[start] = true
-
-            while !dfs.isEmpty {
-                let top = dfs.count - 1
-                let u = dfs[top].node
-                let ei = dfs[top].edgeIdx
-                if ei < sortedAdj[u].count {
-                    dfs[top].edgeIdx = ei + 1
-                    let v = sortedAdj[u][ei]
-                    if disc[v] == -1 {
-                        disc[v] = time
-                        low[v] = time
-                        time += 1
-                        tarjanStack.append(v)
-                        onStack[v] = true
-                        dfs.append((v, 0))
-                    } else if onStack[v], disc[v] < low[u] {
-                        low[u] = disc[v]
-                    }
-                } else {
-                    dfs.removeLast()
-                    if let parentIdx = dfs.indices.last {
-                        let p = dfs[parentIdx].node
-                        if low[u] < low[p] { low[p] = low[u] }
-                    }
-                    if low[u] == disc[u] {
-                        let id = sccCount
-                        sccCount += 1
-                        while let w = tarjanStack.popLast() {
-                            onStack[w] = false
-                            sccOf[w] = id
-                            if w == u { break }
-                        }
-                    }
-                }
-            }
+        // 2. Iterative Tarjan SCC via AemiKernel.
+        let components = StronglyConnectedComponents.find(nodeCount: self.nodeCount, adjacency: sortedAdj)
+        let sccCount = components.count
+        var sccOf = [Int](repeating: 0, count: self.nodeCount)
+        for (id, members) in components.enumerated() {
+            for member in members { sccOf[member] = id }
         }
 
         // 3. Build condensed DAG with sorted deduplicated edges.
@@ -114,7 +72,7 @@ public struct ReachabilityIndex: Sendable {
         }
         let condensed = dagSets.map { $0.sorted() }
 
-        // 4. Compute `dims` GRAIL post-order interval labelings using deterministic permutations.
+        // 4. Compute `dims` GRAIL post-order interval labelings using deterministic SplitMix64 permutations.
         var indegree = [Int](repeating: 0, count: sccCount)
         for u in 0..<sccCount {
             for v in condensed[u] { indegree[v] += 1 }
@@ -210,19 +168,12 @@ public struct ReachabilityIndex: Sendable {
         return true
     }
 
-    /// Deterministic Fisher–Yates shuffle using SplitMix64.
+    /// Deterministic Fisher–Yates shuffle using `AemiKernel.SplitMix64`.
     private static func deterministicShuffle(_ array: inout [Int], seed: UInt64) {
-        var state = seed
-        func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-        if array.count <= 1 { return }
+        guard array.count > 1 else { return }
+        var rng = SplitMix64(seed: seed)
         for i in stride(from: array.count - 1, through: 1, by: -1) {
-            let j = Int(next() % UInt64(i + 1))
+            let j = Int(rng.next() % UInt64(i + 1))
             if i != j { array.swapAt(i, j) }
         }
     }

@@ -158,7 +158,10 @@ let package = Package(
         ),
         .target(
             name: "ControlFlow",
-            dependencies: [.product(name: "SwiftSyntax", package: "swift-syntax")],
+            dependencies: [
+                .product(name: "SwiftSyntax", package: "swift-syntax"),
+                .product(name: "AemiKernel", package: "aemi"),
+            ],
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(
@@ -175,6 +178,7 @@ let package = Package(
             dependencies: [
                 "Primitives",
                 "ProjectModel",
+                .product(name: "AemiKernel", package: "aemi"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
             ],

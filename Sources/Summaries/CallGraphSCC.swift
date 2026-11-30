@@ -1,4 +1,6 @@
-/// Strongly connected components of a call graph (Tarjan's algorithm), ordered bottom-up
+internal import AemiKernel
+
+/// Strongly connected components of a call graph (`AemiKernel.StronglyConnectedComponents`), ordered bottom-up
 /// (callees before callers) with deterministic tie-breaking by canonical `FunctionKey` order.
 ///
 /// Used to schedule interprocedural summary refinement (`Summaries`) in topological SCC order
@@ -13,63 +15,18 @@ enum CallGraphSCC {
         callees: [FunctionKey: Set<FunctionKey>]
     ) -> [[FunctionKey]] {
         let sortedNodes = nodes.sorted()
-        let nodeSet = Set(sortedNodes)
-        var index = 0
-        var indices: [FunctionKey: Int] = [:]
-        var lowlink: [FunctionKey: Int] = [:]
-        var onStack: Set<FunctionKey> = []
-        var stack: [FunctionKey] = []
-        var components: [[FunctionKey]] = []
-
-        // Iterative Tarjan so deep call chains never overflow the stack.
-        enum Frame {
-            case enter(FunctionKey)
-            case step(FunctionKey, [FunctionKey], Int)
-            case afterChild(FunctionKey, FunctionKey)
-        }
-
-        for start in sortedNodes where indices[start] == nil {
-            var frames: [Frame] = [.enter(start)]
-            while let frame = frames.popLast() {
-                switch frame {
-                case .enter(let v):
-                    guard indices[v] == nil else { continue }
-                    indices[v] = index
-                    lowlink[v] = index
-                    index += 1
-                    stack.append(v)
-                    onStack.insert(v)
-                    let neighbors = (callees[v] ?? []).filter { nodeSet.contains($0) }.sorted()
-                    frames.append(.step(v, neighbors, 0))
-
-                case .step(let v, let neighbors, let i):
-                    if i < neighbors.count {
-                        let w = neighbors[i]
-                        frames.append(.step(v, neighbors, i + 1))
-                        if indices[w] == nil {
-                            frames.append(.afterChild(v, w))
-                            frames.append(.enter(w))
-                        } else if onStack.contains(w) {
-                            lowlink[v] = min(lowlink[v]!, indices[w]!)
-                        }
-                    } else if lowlink[v] == indices[v] {
-                        var component: [FunctionKey] = []
-                        while let w = stack.popLast() {
-                            onStack.remove(w)
-                            component.append(w)
-                            if w == v { break }
-                        }
-                        components.append(component.sorted())
-                    }
-
-                case .afterChild(let v, let w):
-                    lowlink[v] = min(lowlink[v]!, lowlink[w]!)
-                }
+        guard !sortedNodes.isEmpty else { return [] }
+        let indexOf = Dictionary(uniqueKeysWithValues: sortedNodes.enumerated().map { ($1, $0) })
+        var adjacency = [[Int]](repeating: [], count: sortedNodes.count)
+        for (i, node) in sortedNodes.enumerated() {
+            if let targets = callees[node] {
+                adjacency[i] = targets.compactMap { indexOf[$0] }.sorted()
             }
         }
         // Tarjan emits SCCs in reverse topological order: for edge u -> w (u calls w),
         // w's SCC is emitted before u's SCC — i.e. callees before callers.
-        return components
+        return StronglyConnectedComponents.find(nodeCount: sortedNodes.count, adjacency: adjacency)
+            .map { component in component.sorted().map { sortedNodes[$0] } }
     }
 
     /// Groups SCCs into parallel-safe topological levels: level 0 has SCCs with no callees in
