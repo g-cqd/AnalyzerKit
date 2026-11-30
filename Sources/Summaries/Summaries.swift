@@ -150,14 +150,29 @@ public struct Summaries: Sendable {
             // The files of a round are walked on every core: each walk reads only the previous round's summaries.
             let previous = current
             let walked = concurrentMap(groups) { group in
-                let file = corpus.parse(group.path, withLineTable: false)
+                // When only a few functions in a file are pending, slice-parse just those bodies instead of reparsing
+                // the whole file; when many are pending, one whole-file parse avoids per-function parser setup.
+                let wholeFile: ParsedFile? = group.keys.count > 8 ? corpus.parse(group.path, withLineTable: false) : nil
                 return group.keys.compactMap { key -> Walked? in
                     guard let declaration = corpus.functions[key] else { return nil }
+                    let body: CodeBlockSyntax?
+                    let adjustment: Int
+                    if let wholeFile {
+                        body = wholeFile.body(of: declaration)
+                        adjustment = 0
+                    } else if let sliced = corpus.parseBody(of: declaration) {
+                        body = sliced.body
+                        adjustment = sliced.baseOffset
+                    } else {
+                        body = nil
+                        adjustment = 0
+                    }
                     let result = BodyWalker.summarize(
                         declaration,
-                        body: file.body(of: declaration),
+                        body: body,
                         corpus: corpus,
-                        summaries: previous
+                        summaries: previous,
+                        offsetAdjustment: adjustment
                     )
                     return Walked(
                         key: key,

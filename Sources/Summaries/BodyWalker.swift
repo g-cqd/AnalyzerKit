@@ -320,6 +320,8 @@ struct BodyWalker {
     var conditions: [Domain?] = []
     /// Set when the walk records accesses (``Summaries/accesses(of:in:)``).
     var recording: AccessRecording?
+    /// Added to UTF-8 positions inside `body` when `body` was parsed from a slice rather than the whole file.
+    var offsetAdjustment = 0
     /// Each call of a function of the sources, with the regions held there that the callee can name (paths from its
     /// `self`).
     var callSites: [(callee: FunctionKey, held: Set<Region>)] = []
@@ -328,13 +330,15 @@ struct BodyWalker {
         _ declaration: FunctionDeclaration,
         body: CodeBlockSyntax?,
         corpus: Program,
-        summaries: [FunctionKey: FunctionSummary]
+        summaries: [FunctionKey: FunctionSummary],
+        offsetAdjustment: Int = 0
     ) -> (summary: FunctionSummary, callees: Set<FunctionKey>, callSites: [(callee: FunctionKey, held: Set<Region>)]) {
         var walker = BodyWalker(
             corpus: corpus,
             summaries: summaries,
             resolver: Resolver(corpus: corpus, declaration: declaration)
         )
+        walker.offsetAdjustment = offsetAdjustment
         if let body {
             let end = walker.walk(body.statements, held: [])
             // `{ expr }`: a single expression is the returned value.
@@ -1268,7 +1272,7 @@ struct BodyWalker {
 
     /// `self` kept where `storages` say, from the statement `node` is in: the first offset of each is kept.
     private mutating func storeSelf(_ storages: Set<Storage>, at node: some SyntaxProtocol, viaClosure: Bool) {
-        let offset = (anchors.first ?? Syntax(node)).positionAfterSkippingLeadingTrivia.utf8Offset
+        let offset = (anchors.first ?? Syntax(node)).positionAfterSkippingLeadingTrivia.utf8Offset + offsetAdjustment
         for storage in storages where Self.ownedBySelf(storage) {
             if let existing = summary.selfStores[storage], existing.offset <= offset { continue }
             summary.selfStores[storage] = FunctionSummary.SelfStore(offset: offset, viaClosure: viaClosure)

@@ -67,6 +67,9 @@ struct FunctionDeclaration {
     /// source; nil without a body. Bodies are parsed again when walked (``Program/parse(_:)``), so no syntax tree
     /// outlives the walk of its file.
     let location: Int?
+    /// The UTF-8 byte range of the body (`{ … }`) in its file's active source, so rounds can parse only the pending
+    /// functions' slices instead of reparsing the entire file.
+    var bodyRange: Range<Int>?
     let path: String
 }
 
@@ -187,6 +190,24 @@ public struct Program {
         for (type, attributes) in attributesByType.sorted(by: { $0.key < $1.key }) where isolation[type] == nil {
             if let actor = attributes.sorted().first(where: { globalActors.contains($0) }) { isolation[type] = actor }
         }
+    }
+
+    /// Parses just `declaration`'s body slice (`{ … }`) from its file's active source, without reparsing the rest of
+    /// the file. Returns the parsed `CodeBlockSyntax` and the base UTF-8 offset to add to node positions inside it.
+    func parseBody(of declaration: FunctionDeclaration) -> (body: CodeBlockSyntax, baseOffset: Int)? {
+        guard let range = declaration.bodyRange, let source = activeSources[declaration.path] else { return nil }
+        let utf8 = source.utf8
+        guard range.lowerBound >= 0, range.upperBound <= utf8.count else { return nil }
+        let start = utf8.index(utf8.startIndex, offsetBy: range.lowerBound)
+        let end = utf8.index(utf8.startIndex, offsetBy: range.upperBound)
+        let slice = String(decoding: utf8[start..<end], as: UTF8.self)
+        // Parse as a function body so `{ … }` parses directly into `CodeBlockSyntax` with matching relative offsets.
+        let prefix = "func _()"
+        let parsed = Parser.parse(source: prefix + slice)
+        guard let item = parsed.statements.first?.item, case .decl(let decl) = item,
+            let function = decl.as(FunctionDeclSyntax.self), let body = function.body
+        else { return nil }
+        return (body, range.lowerBound - prefix.utf8.count)
     }
 
     /// The parsed active source of `path`: its functions' bodies by ``FunctionDeclaration/location``. Held only while
@@ -479,6 +500,16 @@ private final class DeclarationCollector: SyntaxVisitor {
                     location: binding.position.utf8Offset,
                     path: path
                 )
+                if let block = binding.accessorBlock {
+                    switch block.accessors {
+                    case .getter:
+                        declaration.bodyRange = block.position.utf8Offset..<block.endPosition.utf8Offset
+                    case .accessors(let list):
+                        if let body = list.first(where: { $0.accessorSpecifier.text == "get" })?.body {
+                            declaration.bodyRange = body.position.utf8Offset..<body.endPosition.utf8Offset
+                        }
+                    }
+                }
                 declaration.isGetter = true
                 functions.append(declaration)
                 continue
@@ -552,6 +583,7 @@ private final class DeclarationCollector: SyntaxVisitor {
             path: path
         )
         declaration.isInitializer = isInitializer
+        if let body { declaration.bodyRange = body.position.utf8Offset..<body.endPosition.utf8Offset }
         // The body's references count; nested functions in it are locals, not members.
         if let body {
             let (passes, cleared) = countReferences(in: body)
