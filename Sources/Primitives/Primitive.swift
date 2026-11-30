@@ -212,6 +212,19 @@ public struct Confinement: Hashable, Sendable {
     }
 }
 
+/// A value that identifies the calling thread (`Thread.current`, `pthread_self()`).
+public struct ThreadIdentity: Hashable, Sendable {
+    public let id: String
+    public let value: Symbol
+    public let citation: String
+
+    public init(_ id: String, value: Symbol, citation: String) {
+        self.id = id
+        self.value = value
+        self.citation = citation
+    }
+}
+
 /// A call that runs its closure at once with a pointer into a value's storage: the closure's first parameter is that
 /// storage, so a lock taken through the pointer is the value's (`ManagedBuffer.withUnsafeMutablePointerToElements`).
 public struct Projection: Hashable, Sendable {

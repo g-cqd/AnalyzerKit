@@ -41,9 +41,12 @@ public enum Domain: Hashable, Sendable, Comparable, CustomStringConvertible {
     case queue(String)
     case actor(String)
     case lockOwner(String)
+    /// The thread whose identity is stored at the path (`self.thread`).
+    case thread(String)
 
     public var description: String {
         switch self {
+        case .thread(let path): "thread " + path
         case .main: "main"
         case .queue(let path): "queue " + path
         case .actor(let path): "actor " + path
@@ -69,6 +72,9 @@ public struct FunctionSummary: Hashable, Sendable {
     public var acquires: Set<Region> = []
     /// The regions it releases that it did not take (`NIOLock.unlock()`).
     public var releases: Set<Region> = []
+    /// For a function or getter returning a `Bool`, the domain it tests: true exactly when the calling code runs there
+    /// (`var inEventLoop: Bool { Thread.current == self.thread }`). A `precondition` or `assert` on it confines.
+    public var condition: Domain?
     /// The lifetimes it acquires and returns to its caller (``Lifetime`` ids).
     public var returnsLifetimes: Set<String> = []
     /// Calls its facts depend on that resolve to neither a summarized function nor a primitive: nothing above is
@@ -87,31 +93,58 @@ public struct Summaries: Sendable {
     public static let maximumRounds = 32
 
     public let summaries: [FunctionKey: FunctionSummary]
+    /// For a `private` or `fileprivate` function every reference of which in the sources is a call the summaries
+    /// resolved to it, the regions held at every one of those calls: its callers hold them for it (Signal's
+    /// `reportErrorWithLock`, called only inside `lock.withLock`). Absent when a caller may be unseen.
+    public let heldByCallers: [FunctionKey: Set<Region>]
     /// Functions whose summary did not settle within ``maximumRounds``.
     public let inconclusive: Set<FunctionKey>
     public let rounds: Int
 
     public init(_ corpus: Corpus) {
         var current: [FunctionKey: FunctionSummary] = [:]
-        let keys = corpus.functionKeys
-        var changed: Set<FunctionKey> = Set(keys)
+        var dependents: [FunctionKey: Set<FunctionKey>] = [:]
+        // Every function in the first round; afterwards only those calling one whose summary changed, each round
+        // computed from the previous round's summaries, in key order.
+        var pending = corpus.functionKeys
+        var changed: Set<FunctionKey> = []
         var round = 0
-        while !changed.isEmpty, round < Self.maximumRounds {
+        while !pending.isEmpty, round < Self.maximumRounds {
             round += 1
-            var next: [FunctionKey: FunctionSummary] = [:]
-            var nowChanged: Set<FunctionKey> = []
-            for key in keys {
+            var next = current
+            changed = []
+            for key in pending {
                 guard let declaration = corpus.functions[key] else { continue }
-                let summary = BodyWalker.summarize(declaration, corpus: corpus, summaries: current)
+                let (summary, callees, _) = BodyWalker.summarize(declaration, corpus: corpus, summaries: current)
+                for callee in callees { dependents[callee, default: []].insert(key) }
                 next[key] = summary
-                if current[key] != summary { nowChanged.insert(key) }
+                if current[key] != summary { changed.insert(key) }
             }
             current = next
-            changed = nowChanged
+            var affected: Set<FunctionKey> = []
+            for key in changed { affected.formUnion(dependents[key] ?? []) }
+            pending = affected.sorted()
         }
         summaries = current
-        inconclusive = changed
+        inconclusive = round == Self.maximumRounds && !pending.isEmpty ? Set(pending) : []
         rounds = round
+        // One more walk with the final summaries, for the regions held at each call.
+        var sites: [FunctionKey: [Set<Region>]] = [:]
+        for key in corpus.functionKeys {
+            guard let declaration = corpus.functions[key] else { continue }
+            for site in BodyWalker.summarize(declaration, corpus: corpus, summaries: current).callSites {
+                sites[site.callee, default: []].append(site.held)
+            }
+        }
+        var held: [FunctionKey: Set<Region>] = [:]
+        for (key, list) in sites {
+            guard let declaration = corpus.functions[key], declaration.isFilePrivate,
+                list.count == corpus.references[key.name], var common = list.first
+            else { continue }
+            for regions in list.dropFirst() { common.formIntersection(regions) }
+            held[key] = common
+        }
+        heldByCallers = held
     }
 
     public subscript(key: FunctionKey) -> FunctionSummary? { summaries[key] }

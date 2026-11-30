@@ -8,6 +8,7 @@ import Testing
         let ids =
             Catalog.lifetimes.map(\.id) + Catalog.retentions.map(\.id) + Catalog.exclusions.map(\.id)
             + Catalog.serialQueues.map(\.id) + Catalog.confinements.map(\.id) + Catalog.projections.map(\.id)
+            + Catalog.threadIdentities.map(\.id)
         #expect(Set(ids).count == ids.count)
         let citations =
             Catalog.lifetimes.map(\.citation) + Catalog.retentions.map(\.citation)

@@ -360,6 +360,27 @@ public enum Catalog {
         )
     ]
 
+    // MARK: - Thread identity
+
+    /// Values that identify the calling thread: compared for equality with a stored identity, they test whether code
+    /// runs on that thread (``Confinement``).
+    public static let threadIdentities: [ThreadIdentity] = [
+        ThreadIdentity(
+            "thread-current",
+            value: Symbol("Thread", "current", isStatic: true),
+            citation: "https://developer.apple.com/documentation/foundation/thread/current"
+        ),
+        ThreadIdentity(
+            "pthread-self",
+            value: .function("pthread_self", labels: []),
+            citation:
+                "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/pthread_self.3.html"
+        ),
+    ]
+
+    /// `pthread_equal(a, b)`: non-zero when `a` and `b` identify the same thread.
+    public static let threadEquality = Symbol(nil, "pthread_equal", labels: ["_", "_"])
+
     // MARK: - Projections
 
     public static let projections: [Projection] = [
@@ -535,9 +556,22 @@ public enum Catalog {
         for entry in serialQueues { all.formUnion(entry.initializers + entry.constants + entry.runs) }
         for entry in confinements { all.insert(entry.call) }
         for entry in projections { all.insert(entry.call) }
+        for entry in threadIdentities { all.insert(entry.value) }
+        all.insert(threadEquality)
         return all.sorted()
     }()
 
     /// The base names of ``symbols``: a call whose name is not among them is no primitive.
     public static let names: Set<String> = Set(symbols.map(\.name))
+
+    /// ``symbols`` by base name, each list sorted.
+    public static let symbolsByName: [String: [Symbol]] = Dictionary(grouping: symbols, by: \.name)
+
+    /// Every type the catalog names: the types of its symbols, its lock types and the conforming types it lists.
+    public static let typeNames: Set<String> = {
+        var names = Set(symbols.compactMap(\.type))
+        names.formUnion(exclusions.compactMap(\.lockType))
+        for types in conformances.values { names.formUnion(types) }
+        return names
+    }()
 }

@@ -67,8 +67,7 @@ struct Resolver {
 
     /// A type name the sources or the catalog declare.
     func isTypeName(_ name: String) -> Bool {
-        corpus.types.contains(name) || Catalog.symbols.contains { $0.type == name }
-            || Catalog.conformances.values.contains { $0.contains(name) }
+        corpus.types.contains(name) || Catalog.typeNames.contains(name)
     }
 
     /// The access path of `expression` from the function: `self`, `self.a.b`, `local:x`, `param:x`; nil otherwise.
@@ -121,6 +120,28 @@ struct Resolver {
             index += 1
         }
         return true
+    }
+
+    /// The computed property `expression` names, when it is one of the sources' (`self.inEventLoop`, `inEventLoop`):
+    /// naming it runs its getter.
+    func resolveGetter(_ expression: ExprSyntax) -> Callee {
+        let noArguments: (explicit: [String], trailing: Int) = ([], 0)
+        if let reference = expression.as(DeclReferenceExprSyntax.self) {
+            let name = reference.baseName.text
+            guard locals[name] == nil, !declaration.parameters.contains(where: { $0.name == name }),
+                let type = enclosingType, let key = uniqueFunction(type: type, name: name, labels: noArguments),
+                corpus.functions[key]?.isGetter == true
+            else { return .unknown }
+            return .function(key, receiver: "self")
+        }
+        if let access = expression.as(MemberAccessExprSyntax.self), let base = access.base,
+            let baseType = type(of: base),
+            let key = uniqueFunction(type: baseType, name: access.declName.baseName.text, labels: noArguments),
+            corpus.functions[key]?.isGetter == true
+        {
+            return .function(key, receiver: path(of: base))
+        }
+        return .unknown
     }
 
     /// What `call` resolves to.
@@ -202,8 +223,8 @@ struct Resolver {
         labels: (explicit: [String], trailing: Int),
         isStatic: Bool
     ) -> Symbol? {
-        let candidates = Catalog.symbols.filter { symbol in
-            guard symbol.name == name, symbol.isStatic == isStatic else { return false }
+        let candidates = (Catalog.symbolsByName[name] ?? []).filter { symbol in
+            guard symbol.isStatic == isStatic else { return false }
             if let type {
                 guard let owner = symbol.type, corpus.type(type, matches: owner) else { return false }
             } else if symbol.type != nil {
@@ -231,12 +252,19 @@ struct BodyWalker {
     var acted = false
     /// What is held at each `return`, for ``FunctionSummary/acquires``.
     var exits: [[Region]] = []
+    /// The functions of the sources it calls: what its summary depends on.
+    var callees: Set<FunctionKey> = []
+    /// The domain each returned value tests (nil for one that tests none).
+    var conditions: [Domain?] = []
+    /// Each call of a function of the sources, with the regions held there that the callee can name (paths from its
+    /// `self`).
+    var callSites: [(callee: FunctionKey, held: Set<Region>)] = []
 
     static func summarize(
         _ declaration: FunctionDeclaration,
         corpus: Corpus,
         summaries: [FunctionKey: FunctionSummary]
-    ) -> FunctionSummary {
+    ) -> (summary: FunctionSummary, callees: Set<FunctionKey>, callSites: [(callee: FunctionKey, held: Set<Region>)]) {
         var walker = BodyWalker(
             corpus: corpus,
             summaries: summaries,
@@ -244,13 +272,21 @@ struct BodyWalker {
         )
         if let body = declaration.body {
             let end = walker.walk(body.statements, held: [])
+            // `{ expr }`: a single expression is the returned value.
+            if body.statements.count == 1, let expression = body.statements.first?.item.as(ExprSyntax.self) {
+                walker.conditions.append(walker.condition(of: expression))
+            }
             walker.exits.append(end)
             // Held on every path out: left to the caller.
             var acquired = Set(walker.exits[0])
             for exit in walker.exits.dropFirst() { acquired.formIntersection(exit) }
             walker.summary.acquires = acquired
+            // The tested domain, when every returned value tests the same one.
+            if let first = walker.conditions.first, walker.conditions.allSatisfy({ $0 == first }) {
+                walker.summary.condition = first
+            }
         }
-        return walker.summary
+        return (walker.summary, walker.callees, walker.callSites)
     }
 
     /// Walks statements holding `held`, and returns what is held after them.
@@ -305,6 +341,7 @@ struct BodyWalker {
             }
             let after = evaluate(value, held: held)
             if let id = acquiredLifetime(value) { summary.returnsLifetimes.insert(id) }
+            conditions.append(condition(of: value))
             exits.append(after)
             return after
         }
@@ -401,6 +438,14 @@ struct BodyWalker {
         }
         // Closures not passed to a call are values: their bodies run elsewhere.
         if Syntax(node).is(ClosureExprSyntax.self) { return held }
+        // Naming a computed property runs its getter.
+        if let expression = Syntax(node).as(ExprSyntax.self),
+            expression.is(DeclReferenceExprSyntax.self) || expression.is(MemberAccessExprSyntax.self),
+            case .function(let key, let receiver) = resolver.resolveGetter(expression)
+        {
+            if let base = expression.as(MemberAccessExprSyntax.self)?.base { held = evaluate(base, held: held) }
+            return applyFunction(key, receiver: receiver, call: nil, held: held)
+        }
         for child in Syntax(node).children(viewMode: .sourceAccurate) {
             held = evaluate(child, held: held)
         }
@@ -419,6 +464,28 @@ struct BodyWalker {
         case .primitive(let symbol, let receiver):
             return applyPrimitive(symbol, receiver: receiver, call: call, closures: closures, held: held)
         case .function(let key, let receiver):
+            return applyFunction(key, receiver: receiver, call: call, held: held)
+        case .unknown:
+            // `.onQueue(q)`, `.init(…)`: an implicit member constructs a value; no effect is claimed for it.
+            let implicitMember =
+                call.calledExpression.as(MemberAccessExprSyntax.self)?.base == nil
+                && call.calledExpression.is(MemberAccessExprSyntax.self)
+            if !implicitMember { summary.unresolvedCalls += 1 }
+            if !isAssertion(call), !implicitMember { acted = true }
+            return held
+        }
+    }
+
+    /// A call of a function of the sources (`call` nil for a getter): its summary's effects, as seen from here.
+    private mutating func applyFunction(
+        _ key: FunctionKey,
+        receiver: String?,
+        call: FunctionCallExprSyntax?,
+        held: [Region]
+    ) -> [Region] {
+        do {
+            callees.insert(key)
+            callSites.append((key, Self.inCalleeFrame(held, receiver: receiver)))
             guard let calleeSummary = summaries[key] else {
                 // Not summarized yet (an earlier round) or not at all: nothing is claimed through it.
                 summary.unresolvedCalls += 1
@@ -431,16 +498,19 @@ struct BodyWalker {
                 summary.confinement.formUnion(calleeSummary.confinement)
             }
             acted = true
-            let arguments = argumentPaths(of: call, key: key)
-            for (position, argument) in closures {
-                guard let regions = calleeSummary.calledClosures[position] else { continue }
-                let inside = held + rebase(regions, receiver: receiver, arguments: arguments).sorted()
-                _ = walkArgument(argument, held: inside)
-            }
-            for (position, argument) in call.arguments.enumerated() {
-                guard let stored = calleeSummary.stores[position], let parameter = parameterIndex(argument.expression)
-                else { continue }
-                summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+            let arguments = call.map { argumentPaths(of: $0, key: key) } ?? [:]
+            if let call {
+                for (position, argument) in closureArguments(of: call) {
+                    guard let regions = calleeSummary.calledClosures[position] else { continue }
+                    let inside = held + rebase(regions, receiver: receiver, arguments: arguments).sorted()
+                    _ = walkArgument(argument, held: inside)
+                }
+                for (position, argument) in call.arguments.enumerated() {
+                    guard let stored = calleeSummary.stores[position],
+                        let parameter = parameterIndex(argument.expression)
+                    else { continue }
+                    summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+                }
             }
             // What the callee leaves held, or releases.
             var after = held + rebase(calleeSummary.acquires, receiver: receiver, arguments: arguments).sorted()
@@ -448,14 +518,6 @@ struct BodyWalker {
                 after = release(region, from: after)
             }
             return after
-        case .unknown:
-            // `.onQueue(q)`, `.init(…)`: an implicit member constructs a value; no effect is claimed for it.
-            let implicitMember =
-                call.calledExpression.as(MemberAccessExprSyntax.self)?.base == nil
-                && call.calledExpression.is(MemberAccessExprSyntax.self)
-            if !implicitMember { summary.unresolvedCalls += 1 }
-            if !isAssertion(call), !implicitMember { acted = true }
-            return held
         }
     }
 
@@ -695,13 +757,82 @@ struct BodyWalker {
         guard let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
             ["precondition", "assert"].contains(name), corpus.byName[name] == nil
         else { return false }
-        if !acted, let condition = call.arguments.first?.expression.as(MemberAccessExprSyntax.self),
-            condition.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "Thread",
-            condition.declName.baseName.text == "isMainThread"
-        {
-            summary.confinement.insert(.main)
+        if !acted, let tested = call.arguments.first.flatMap({ condition(of: $0.expression) }) {
+            summary.confinement.insert(tested)
         }
         return true
+    }
+
+    /// The domain a Boolean expression tests: `Thread.isMainThread`; the calling thread's identity compared with a
+    /// stored one (`Thread.current == self.thread`, `pthread_equal(pthread_self(), self.thread) != 0`); a getter or
+    /// function of the sources whose summary tests one. Nil otherwise.
+    func condition(of expression: ExprSyntax) -> Domain? {
+        if let access = expression.as(MemberAccessExprSyntax.self),
+            access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "Thread",
+            access.declName.baseName.text == "isMainThread"
+        {
+            return .main
+        }
+        if let sequence = expression.as(SequenceExprSyntax.self) {
+            let elements = Array(sequence.elements)
+            guard elements.count == 3, let op = elements[1].as(BinaryOperatorExprSyntax.self)?.operator.text else {
+                return nil
+            }
+            if op == "==" { return threadComparison(elements[0], elements[2]) }
+            // `pthread_equal(a, b) != 0`
+            if op == "!=", elements[2].as(IntegerLiteralExprSyntax.self)?.literal.text == "0",
+                let call = elements[0].as(FunctionCallExprSyntax.self),
+                case .primitive(let symbol, _) = resolver.resolve(call), symbol == Catalog.threadEquality,
+                call.arguments.count == 2
+            {
+                let arguments = call.arguments.map(\.expression)
+                return threadComparison(arguments[0], arguments[1])
+            }
+            return nil
+        }
+        let callee: Callee
+        if let call = expression.as(FunctionCallExprSyntax.self) {
+            callee = resolver.resolve(call)
+        } else {
+            callee = resolver.resolveGetter(expression)
+        }
+        guard case .function(let key, let receiver) = callee, let tested = summaries[key]?.condition else { return nil }
+        return rebase(tested, receiver: receiver)
+    }
+
+    /// The thread two compared values test: the calling thread's identity on one side, a stored one on the other.
+    private func threadComparison(_ lhs: ExprSyntax, _ rhs: ExprSyntax) -> Domain? {
+        if isThreadIdentity(lhs), let path = resolver.path(of: rhs) { return .thread(path) }
+        if isThreadIdentity(rhs), let path = resolver.path(of: lhs) { return .thread(path) }
+        return nil
+    }
+
+    /// `Thread.current`, `pthread_self()`: the calling thread's identity.
+    private func isThreadIdentity(_ expression: ExprSyntax) -> Bool {
+        if let call = expression.as(FunctionCallExprSyntax.self),
+            case .primitive(let symbol, _) = resolver.resolve(call)
+        {
+            return Catalog.threadIdentities.contains { $0.value == symbol }
+        }
+        if let access = expression.as(MemberAccessExprSyntax.self),
+            let base = access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text
+        {
+            return Catalog.threadIdentities.contains {
+                $0.value.type == base && $0.value.name == access.declName.baseName.text && $0.value.isStatic
+            }
+        }
+        return false
+    }
+
+    /// A callee's domain, whose paths start at its `self`, as seen from here.
+    private func rebase(_ domain: Domain, receiver: String?) -> Domain? {
+        switch domain {
+        case .main: return .main
+        case .queue(let path): return rebase(path, receiver: receiver).map(Domain.queue)
+        case .actor(let path): return rebase(path, receiver: receiver).map(Domain.actor)
+        case .lockOwner(let path): return rebase(path, receiver: receiver).map(Domain.lockOwner)
+        case .thread(let path): return rebase(path, receiver: receiver).map(Domain.thread)
+        }
     }
 
     /// `x = p`, `self.x.y = p`, `self.handlers[k] = p`: a parameter stored into a member.
@@ -760,6 +891,19 @@ struct BodyWalker {
         guard path == "self" || path.hasPrefix("self.") else { return nil }
         guard let receiver else { return nil }
         return receiver + path.dropFirst("self".count)
+    }
+
+    /// Regions held at a call, as the callee names them: those under its receiver (`self.lock` for a call on `self`,
+    /// `self.lock` for `self.child.lock` on `self.child`).
+    static func inCalleeFrame(_ held: [Region], receiver: String?) -> Set<Region> {
+        guard let receiver else { return [] }
+        return Set(
+            held.compactMap { region in
+                if region.path == receiver { return Region(path: "self", primitive: region.primitive) }
+                guard region.path.hasPrefix(receiver + ".") else { return nil }
+                return Region(path: "self" + region.path.dropFirst(receiver.count), primitive: region.primitive)
+            }
+        )
     }
 
     private func intersect(_ lhs: [Region], _ rhs: [Region]) -> [Region] {

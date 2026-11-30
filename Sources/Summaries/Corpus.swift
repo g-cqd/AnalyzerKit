@@ -39,6 +39,10 @@ struct FunctionDeclaration {
     let key: FunctionKey
     var parameters: [Parameter]
     let isStatic: Bool
+    /// `private` or `fileprivate`: only the analyzed file can call it.
+    let isFilePrivate: Bool
+    /// A computed property's getter, called by naming the property.
+    var isGetter = false
     let body: CodeBlockSyntax?
     let path: String
 }
@@ -62,6 +66,9 @@ public struct Corpus {
     var byName: [String: [FunctionKey]] = [:]
     /// Keys declared more than once (a redeclaration in another file): ambiguous, so never resolved.
     var ambiguous: Set<FunctionKey> = []
+    /// How many times each name is referenced in the sources (an identifier in an expression, not a declaration's
+    /// name): a function every reference of which is a resolved call has no caller the summaries did not see.
+    var references: [String: Int] = [:]
 
     /// Collects `sources`, reading the `#if` clauses `conditions` make active (the host platform's by default, with its
     /// runtimes: a summary follows the code a build compiles, one clause per `#if`).
@@ -81,6 +88,7 @@ public struct Corpus {
                 members[type, default: [:]].merge(list) { first, _ in first }
             }
             for (type, list) in collector.supertypes { supertypes[type, default: []] += list }
+            references.merge(collector.references, uniquingKeysWith: +)
             for declaration in collector.functions {
                 if functions[declaration.key] != nil {
                     ambiguous.insert(declaration.key)
@@ -91,6 +99,7 @@ public struct Corpus {
         }
         for key in functions.keys.sorted() { byName[key.name, default: []].append(key) }
         resolveSpelledTypes()
+        computeAncestors()
     }
 
     /// The type a spelled name means inside `scope` (fully qualified): `Storage` in `Pool` is `Pool.Storage` when the
@@ -135,16 +144,25 @@ public struct Corpus {
     /// The keys of every function, sorted.
     public var functionKeys: [FunctionKey] { functions.keys.sorted() }
 
+    /// Each type with every supertype and conformance the sources declare for it, transitively; computed once.
+    private(set) var ancestors: [String: Set<String>] = [:]
+
     /// Whether `type` is `owner`, conforms to it or inherits from it, through the sources and the catalog.
     func type(_ type: String, matches owner: String) -> Bool {
-        var seen: Set<String> = []
-        var queue = [type]
-        while let next = queue.popLast() {
-            guard seen.insert(next).inserted else { continue }
-            if Catalog.type(next, matches: owner) { return true }
-            queue += supertypes[next] ?? []
+        if Catalog.type(type, matches: owner) { return true }
+        return (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
+    }
+
+    private mutating func computeAncestors() {
+        for type in supertypes.keys.sorted() {
+            var seen: Set<String> = []
+            var queue = supertypes[type] ?? []
+            while let next = queue.popLast() {
+                guard seen.insert(next).inserted else { continue }
+                queue += supertypes[next] ?? []
+            }
+            ancestors[type] = seen
         }
-        return false
     }
 
     /// The type of `name` as a member of `type`, through supertypes declared in the sources.
@@ -189,6 +207,7 @@ private final class DeclarationCollector: SyntaxVisitor {
     var members: [String: [String: Member]] = [:]
     var supertypes: [String: [String]] = [:]
     var functions: [FunctionDeclaration] = []
+    var references: [String: Int] = [:]
     private var stack: [String] = []
 
     init(path: String) {
@@ -219,6 +238,12 @@ private final class DeclarationCollector: SyntaxVisitor {
         return .visitChildren
     }
     override func visitPost(_ node: StructDeclSyntax) { stack.removeLast() }
+    override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
+        // Requirements are members of the protocol, without bodies: never free functions.
+        enter(node.name.text, inherits: node.inheritanceClause)
+        return .visitChildren
+    }
+    override func visitPost(_ node: ProtocolDeclSyntax) { stack.removeLast() }
     override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
         enter(node.name.text, inherits: node.inheritanceClause)
         return .visitChildren
@@ -238,10 +263,26 @@ private final class DeclarationCollector: SyntaxVisitor {
     override func visitPost(_ node: ExtensionDeclSyntax) { stack.removeLast() }
 
     override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        // Every reference counts, in initializers and accessors too: a call there is a caller.
+        countReferences(in: node)
         // Stored properties only: a member of a type, not a local of a function or closure.
         guard let type = stack.last, node.parent?.is(MemberBlockItemSyntax.self) == true else { return .skipChildren }
         for binding in node.bindings {
             guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
+            if let getter = Self.getterBody(binding.accessorBlock) {
+                // A computed property: its getter is a function named by the property.
+                var declaration = FunctionDeclaration(
+                    key: FunctionKey(type: type, name: name, labels: []),
+                    parameters: [],
+                    isStatic: node.modifiers.contains { ["static", "class"].contains($0.name.text) },
+                    isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
+                    body: getter,
+                    path: path
+                )
+                declaration.isGetter = true
+                functions.append(declaration)
+                continue
+            }
             let annotated = binding.typeAnnotation.flatMap { TypeName.normalize($0.type.trimmedDescription) }
             let initializer = binding.initializer?.value
             let inferred = initializer.flatMap(Self.constructedType)
@@ -272,12 +313,37 @@ private final class DeclarationCollector: SyntaxVisitor {
                 key: FunctionKey(type: stack.last, name: node.name.text, labels: parameters.map(\.label)),
                 parameters: parameters,
                 isStatic: isStatic,
+                isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
                 body: node.body,
                 path: path
             )
         )
-        // Nested functions are locals of this one, not members.
+        // The body's references count; nested functions in it are locals, not members.
+        if let body = node.body { countReferences(in: body) }
         return .skipChildren
+    }
+
+    override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+        references[node.baseName.text, default: 0] += 1
+        return .skipChildren
+    }
+
+    private func countReferences(in node: some SyntaxProtocol) {
+        let counter = ReferenceCounter(viewMode: .sourceAccurate)
+        counter.walk(node)
+        references.merge(counter.references, uniquingKeysWith: +)
+    }
+
+    /// The body of a computed property's getter: `{ expr }` or `get { … }`; nil for a stored property, or one with
+    /// observers only.
+    static func getterBody(_ block: AccessorBlockSyntax?) -> CodeBlockSyntax? {
+        guard let block else { return nil }
+        switch block.accessors {
+        case .getter(let statements):
+            return CodeBlockSyntax(statements: statements)
+        case .accessors(let list):
+            return list.first { $0.accessorSpecifier.text == "get" }?.body
+        }
     }
 
     /// `T(…)` and `T.init(…)`: the type a call constructs, as spelled; nil for any other expression.
@@ -326,5 +392,14 @@ private final class DeclarationCollector: SyntaxVisitor {
         // Literal attributes without `.concurrent`: `.initiallyInactive`, `[]`.
         let literal = attributes.is(MemberAccessExprSyntax.self) || attributes.is(ArrayExprSyntax.self)
         return literal ? true : nil
+    }
+}
+
+/// Counts the identifiers an expression references.
+private final class ReferenceCounter: SyntaxVisitor {
+    var references: [String: Int] = [:]
+    override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+        references[node.baseName.text, default: 0] += 1
+        return .skipChildren
     }
 }

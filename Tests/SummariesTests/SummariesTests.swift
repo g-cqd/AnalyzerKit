@@ -270,4 +270,89 @@ import Testing
                 == [Region(path: "self._storage.lock._storage.elements", primitive: "pthread-mutex")]
         )
     }
+
+    @Test func `a private function whose every caller holds the lock has it held by its callers`() {
+        // Signal: `reportErrorWithLock` is called only inside `lock.withLock`.
+        let (_, result) = summaries([
+            """
+            final class Socket {
+                private let lock = NSLock()
+                private var shouldReport = true
+                func fail() { lock.withLock { reportErrorWithLock() } }
+                func close() { lock.withLock { self.reportErrorWithLock() } }
+                private func reportErrorWithLock() {
+                    guard shouldReport else { return }
+                    shouldReport = false
+                }
+                private func sometimesLocked() {}
+                func a() { lock.withLock { sometimesLocked() } }
+                func b() { sometimesLocked() }
+                private func escapes() {}
+                func c() {
+                    lock.withLock { escapes() }
+                    Task { self.escapes() }
+                }
+                func publicHelper() {}
+                func d() { lock.withLock { publicHelper() } }
+            }
+            """
+        ])
+        let lock = Region(path: "self.lock", primitive: "nslock")
+        #expect(result.heldByCallers[key("Socket", "reportErrorWithLock", [])] == [lock])
+        #expect(result.heldByCallers[key("Socket", "sometimesLocked", [])] == [])
+        // A call the walk does not enter (an escaping closure) may run unlocked: no claim.
+        #expect(result.heldByCallers[key("Socket", "escapes", [])] == nil)
+        // Code outside the analyzed files may call a non-private function: no claim.
+        #expect(result.heldByCallers[key("Socket", "publicHelper", [])] == nil)
+    }
+
+    @Test func `a getter testing the calling thread confines the code that asserts it`() {
+        let (_, result) = summaries([
+            """
+            final class Loop {
+                let thread: Thread
+                let owner: pthread_t
+                init(thread: Thread, owner: pthread_t) { self.thread = thread; self.owner = owner }
+                var inLoop: Bool { Thread.current == self.thread }
+                var onOwner: Bool { return pthread_equal(pthread_self(), owner) != 0 }
+                func preconditionInLoop() { precondition(self.inLoop, "not on the loop") }
+                func run() {
+                    preconditionInLoop()
+                    work()
+                }
+                func runOwner() {
+                    assert(onOwner)
+                    work()
+                }
+                func work() {}
+            }
+            """
+        ])
+        #expect(result[key("Loop", "inLoop", [])]?.condition == .thread("self.thread"))
+        #expect(result[key("Loop", "onOwner", [])]?.condition == .thread("self.owner"))
+        #expect(result[key("Loop", "run", [])]?.confinement == [.thread("self.thread")])
+        #expect(result[key("Loop", "runOwner", [])]?.confinement == [.thread("self.owner")])
+    }
+
+    @Test func `a getter that takes a lock is summarized like a function`() {
+        let (_, result) = summaries([
+            """
+            final class Counter {
+                private let lock = NSLock()
+                private var _count = 0
+                var count: Int { lock.withLock { _count } }
+            }
+            """
+        ])
+        #expect(result[key("Counter", "count", [])]?.unresolvedCalls == 0)
+    }
+
+    @Test func `a protocol requirement is a member of its protocol, never a free function`() {
+        let (corpus, _) = summaries([
+            """
+            protocol Opener { func open(_ path: String) -> Int32 }
+            """
+        ])
+        #expect(!corpus.functionKeys.contains(key(nil, "open", ["_"])))
+    }
 }
