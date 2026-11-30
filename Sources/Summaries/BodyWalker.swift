@@ -563,6 +563,7 @@ struct BodyWalker {
             return held
         case .unknown:
             summary.unresolvedCalls += 1
+            recording?.opaque(at: call)
             acted = true
             return held
         }

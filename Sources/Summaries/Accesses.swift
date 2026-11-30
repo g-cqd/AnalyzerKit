@@ -44,6 +44,16 @@ public struct FunctionAccesses: Sendable {
     public let heldByCallers: Set<Region>
     /// Calls its facts depend on that resolve to nothing known.
     public let unresolvedCalls: Int
+    /// Where calls to nothing known are, by the number of accesses recorded before each: such a call between two
+    /// accesses may release a lock, or assert a confinement, the analysis cannot see.
+    public let opaqueCalls: [OpaqueCall]
+}
+
+/// A call that resolves to nothing known, between accesses.
+public struct OpaqueCall: Hashable, Sendable {
+    /// How many accesses were recorded before it: it lies between access `after - 1` and access `after`.
+    public let after: Int
+    public let line: Int
 }
 
 extension Summaries {
@@ -89,7 +99,8 @@ extension Summaries {
             boundaries: recording.boundaries,
             confinement: summaries[key]?.confinement ?? [],
             heldByCallers: callersHold,
-            unresolvedCalls: walker.summary.unresolvedCalls
+            unresolvedCalls: walker.summary.unresolvedCalls,
+            opaqueCalls: recording.opaqueCalls
         )
     }
 }
@@ -99,6 +110,7 @@ struct AccessRecording {
     let converter: SourceLocationConverter
     var accesses: [Access] = []
     var boundaries: [SectionBoundary] = []
+    var opaqueCalls: [OpaqueCall] = []
     var section = 0
     /// Reads in the conditions of the branches being walked, innermost last.
     var conditions: [Set<Int>] = []
@@ -130,6 +142,11 @@ struct AccessRecording {
             )
         )
         return id
+    }
+
+    mutating func opaque(at node: some SyntaxProtocol) {
+        let line = converter.location(for: node.positionAfterSkippingLeadingTrivia).line
+        opaqueCalls.append(OpaqueCall(after: accesses.count, line: line))
     }
 
     mutating func boundary(_ kind: SectionBoundary.Kind, at node: some SyntaxProtocol) {
