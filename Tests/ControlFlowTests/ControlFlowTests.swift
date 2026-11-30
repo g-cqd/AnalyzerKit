@@ -5,7 +5,10 @@ import Testing
 @testable import ControlFlow
 
 /// The graph of the first function in `source`, with the lines of its body counted from 1 at the `func` line.
-private func graph(_ source: String) -> ControlFlowGraph {
+private func graph(
+    _ source: String,
+    activeClause: ((IfConfigDeclSyntax) -> IfConfigClauseSyntax?)? = nil
+) -> ControlFlowGraph {
     let tree = Parser.parse(source: source)
     let converter = SourceLocationConverter(fileName: "T.swift", tree: tree)
     final class First: SyntaxVisitor {
@@ -18,7 +21,8 @@ private func graph(_ source: String) -> ControlFlowGraph {
     }
     let finder = First()
     finder.walk(tree)
-    return ControlFlowGraph.build(finder.body ?? CodeBlockSyntax(statements: []), converter: converter)
+    let statements = finder.body?.statements ?? CodeBlockItemListSyntax([])
+    return ControlFlowGraph.build(statements: statements, converter: converter, activeClause: activeClause)
 }
 
 extension ControlFlowGraph {
@@ -100,6 +104,14 @@ extension ControlFlowGraph {
         // The defer runs on the way out of the first clause, and not on the second's.
         let deferred = g.nodes.filter(\.isDeferred).map(\.line)
         #expect(deferred == [4])
+    }
+
+    @Test func `with the conditions known, only the active clause of an #if is lowered`() {
+        let source = "func f() -> Int {\n #if A\n return 1\n #else\n work()\n #endif\n return 2\n}"
+        let elseOnly = graph(source) { $0.clauses.last }
+        #expect(elseOnly.lines(to: .returned) == [5, 7])
+        let none = graph(source) { _ in nil }
+        #expect(none.lines(to: .returned) == [7])
     }
 
     @Test func `an #if without #else can be skipped, and a defer a clause falls through from is kept`() {

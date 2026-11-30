@@ -90,10 +90,16 @@ public struct ControlFlowGraph: Sendable {
 
     /// The graph of a list of statements, for a body that has no braces of its own: the implicit getter of a
     /// computed property.
-    public static func build(statements: CodeBlockItemListSyntax, converter: SourceLocationConverter)
-        -> ControlFlowGraph
-    {
+    ///
+    /// `activeClause` resolves a statement-level `#if` to the clause a compile reads (nil for none of them, as with no
+    /// `#else`): only that clause is lowered. Without it every clause is a path of its own.
+    public static func build(
+        statements: CodeBlockItemListSyntax,
+        converter: SourceLocationConverter,
+        activeClause: ((IfConfigDeclSyntax) -> IfConfigClauseSyntax?)? = nil
+    ) -> ControlFlowGraph {
         var builder = ControlFlowBuilder(converter: converter)
+        builder.activeClause = activeClause
         return builder.build(statements)
     }
 

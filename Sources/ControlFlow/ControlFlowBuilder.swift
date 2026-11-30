@@ -44,6 +44,8 @@ struct ControlFlowBuilder {
     private static let maximumDeferNesting = 16
 
     private let converter: SourceLocationConverter
+    /// Which clause of an `#if` a compile reads, when the run states its conditions (see ``ControlFlowGraph/build``).
+    var activeClause: ((IfConfigDeclSyntax) -> IfConfigClauseSyntax?)?
     private var nodes: [ControlFlowGraph.Node] = []
     private var exitIDs: [ControlFlowGraph.ExitKind: Int] = [:]
     private var scopes: [Scope] = []
@@ -265,6 +267,14 @@ struct ControlFlowBuilder {
     /// its `defer` and a `return` inside a clause were a single node that released before it acquired.)
     private mutating func lowerIfConfig(_ node: IfConfigDeclSyntax, after opens: [Open]) -> [Open] {
         var bodies: [CodeBlockItemListSyntax] = []
+        if let activeClause {
+            // The conditions are known: one clause is read, and the others are not code.
+            switch activeClause(node)?.elements {
+            case .statements(let statements)?: return lowerItems(statements, after: opens)
+            case nil: return opens
+            default: return simple(node, after: opens)
+            }
+        }
         for clause in node.clauses {
             switch clause.elements {
             case .statements(let statements)?: bodies.append(statements)

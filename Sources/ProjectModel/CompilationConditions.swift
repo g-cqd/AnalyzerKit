@@ -47,6 +47,14 @@ public struct CompilationConditions: Sendable, Hashable {
         return configuration
     }
 
+    /// The clause of an `#if` a compile under these conditions reads (nil for none), for a control-flow graph that
+    /// lowers only it; nil when no conditions were asked for, so every clause is read.
+    public var activeClauses: ((IfConfigDeclSyntax) -> IfConfigClauseSyntax?)? {
+        guard isRequested else { return nil }
+        let configuration = buildConfiguration
+        return { $0.activeClause(in: configuration).clause }
+    }
+
     /// `bytes`, the source `tree` was parsed from, with the inactive `#if` clauses' elements replaced by spaces (line
     /// breaks kept), or nil when every clause is active.
     /// - Complexity: O(*n*) in the tree's size.
