@@ -355,4 +355,45 @@ import Testing
         ])
         #expect(!corpus.functionKeys.contains(key(nil, "open", ["_"])))
     }
+
+    @Test
+    func `a declared executor test confines through a protocol extension's assertion chain, and nothing is inferred`() {
+        let source = """
+            public protocol EventLoop: AnyObject { var inEventLoop: Bool { get } }
+            extension EventLoop {
+                public func assertInEventLoop(file: StaticString = #fileID, line: UInt = #line) {
+                    debugOnly { self.preconditionInEventLoop(file: file, line: line) }
+                }
+                public func preconditionInEventLoop(file: StaticString = #fileID, line: UInt = #line) {
+                    precondition(self.inEventLoop, "Not on the expected EventLoop", file: file, line: line)
+                }
+            }
+            @inlinable func debugOnly(_ body: () -> Void) { assert({ body(); return true }()) }
+            final class Selector {
+                let eventLoop: EventLoop
+                init(eventLoop: EventLoop) { self.eventLoop = eventLoop }
+                func whenReady() {
+                    self.eventLoop.assertInEventLoop()
+                    work()
+                }
+                func work() {}
+            }
+            """
+        let declared = [
+            ExecutorTest(
+                protocol: "EventLoop",
+                requirement: "inEventLoop",
+                citation: "https://swiftpackageindex.com/apple/swift-nio/documentation/niocore/eventloop/ineventloop"
+            )
+        ]
+        let program = Program(sources: [("F.swift", source)], executorTests: declared)
+        let result = Summaries(program)
+        #expect(
+            result[key("EventLoop", "preconditionInEventLoop", ["file", "line"])]?.confinement == [.executor("self")]
+        )
+        #expect(result[key("Selector", "whenReady", [])]?.confinement == [.executor("self.eventLoop")])
+        // Undeclared, the same code confines nothing: no contract is inferred from a name.
+        let (_, plain) = summaries([source])
+        #expect(plain[key("Selector", "whenReady", [])]?.confinement == [])
+    }
 }

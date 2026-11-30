@@ -4,6 +4,21 @@ public import ProjectModel
 import SwiftParser
 import SwiftSyntax
 
+/// A Boolean requirement of a protocol, documented as true exactly when the caller runs on the conforming value's own
+/// executor (swift-nio's `EventLoop.inEventLoop`). Declared in the project's configuration, with the documentation that
+/// states the contract: `{"protocol": "EventLoop", "requirement": "inEventLoop", "citation": "…"}`.
+public struct ExecutorTest: Hashable, Sendable, Codable {
+    public let `protocol`: String
+    public let requirement: String
+    public let citation: String
+
+    public init(protocol: String, requirement: String, citation: String) {
+        self.protocol = `protocol`
+        self.requirement = requirement
+        self.citation = citation
+    }
+}
+
 /// A function of the analyzed sources, as calls name it.
 public struct FunctionKey: Hashable, Sendable, Comparable, CustomStringConvertible {
     /// The fully qualified type it is a member of; nil for a free function.
@@ -75,12 +90,21 @@ public struct Program {
     /// actor (`MainActor`, or a `@globalActor` type of the sources) the type is annotated with.
     public private(set) var isolation: [String: String] = [:]
     var attributesByType: [String: [String]] = [:]
+    /// Boolean requirements of protocols that test whether the caller runs on the conforming value's own executor
+    /// (`EventLoop.inEventLoop`). Declared by the project (``Program/init(sources:conditions:executorTests:)``), never
+    /// inferred from a name: a conformance may implement the requirement any way, and only the protocol's contract says
+    /// what it means.
+    public let executorTests: [ExecutorTest]
     var globalActors: Set<String> = ["MainActor"]
 
     /// Collects `sources`, reading the `#if` clauses `conditions` make active (the host platform's by default, with its
     /// runtimes: a summary follows the code a build compiles, one clause per `#if`).
-    public init(sources: [(path: String, source: String)], conditions: CompilationConditions = CompilationConditions())
-    {
+    public init(
+        sources: [(path: String, source: String)],
+        conditions: CompilationConditions = CompilationConditions(),
+        executorTests: [ExecutorTest] = []
+    ) {
+        self.executorTests = executorTests
         for (path, source) in sources.sorted(by: { $0.path < $1.path }) {
             let collector = DeclarationCollector(path: path)
             let bytes = Array(source.utf8)
@@ -100,6 +124,7 @@ public struct Program {
             for (type, list) in collector.supertypes { supertypes[type, default: []] += list }
             for (type, list) in collector.attributes { attributesByType[type, default: []] += list }
             for type in collector.actors { isolation[type] = "actor" }
+
             globalActors.formUnion(collector.globalActors)
             references.merge(collector.references, uniquingKeysWith: +)
             for declaration in collector.functions {
@@ -241,6 +266,7 @@ private final class DeclarationCollector: SyntaxVisitor {
     var attributes: [String: [String]] = [:]
     var actors: Set<String> = []
     var globalActors: Set<String> = []
+
     private var stack: [String] = []
 
     init(path: String) {
@@ -306,6 +332,7 @@ private final class DeclarationCollector: SyntaxVisitor {
     override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
         // Every reference counts, in initializers and accessors too: a call there is a caller.
         countReferences(in: node)
+
         // Stored properties only: a member of a type, not a local of a function or closure.
         guard let type = stack.last, node.parent?.is(MemberBlockItemSyntax.self) == true else { return .skipChildren }
         for binding in node.bindings {

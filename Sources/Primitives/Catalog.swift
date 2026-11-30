@@ -360,6 +360,20 @@ public enum Catalog {
         )
     ]
 
+    // MARK: - Calls with no effect on program state
+
+    /// Free functions of the standard library that read nothing and write nothing a rule tracks: they check, trap or
+    /// convert. A call of one is resolved (not unknown), and claims no effect. A declaration of the same name in the
+    /// sources shadows it.
+    public static let inert: Set<String> = [
+        "assert", "assertionFailure", "precondition", "preconditionFailure", "fatalError", "print", "debugPrint",
+        "dump", "min", "max", "abs", "type", "MemoryLayout", "numericCast", "unsafeBitCast", "withExtendedLifetime",
+        "zip", "stride", "repeatElement", "swap",
+    ]
+
+    /// Where ``inert`` is documented.
+    public static let inertCitation = "https://developer.apple.com/documentation/swift/swift-standard-library"
+
     // MARK: - Mutation of values
 
     /// Methods that mutate the value they are called on: `items.append(x)` writes `items`. Typed: a call on a value

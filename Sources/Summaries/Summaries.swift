@@ -43,10 +43,14 @@ public enum Domain: Hashable, Sendable, Comparable, CustomStringConvertible {
     case lockOwner(String)
     /// The thread whose identity is stored at the path (`self.thread`).
     case thread(String)
+    /// The executor of the value at the path, by a requirement of its protocol that tests it (`EventLoop.inEventLoop`):
+    /// the code runs on the one executor that value stands for, whatever conforming type it is.
+    case executor(String)
 
     public var description: String {
         switch self {
         case .thread(let path): "thread " + path
+        case .executor(let path): "executor " + path
         case .main: "main"
         case .queue(let path): "queue " + path
         case .actor(let path): "actor " + path
@@ -62,6 +66,8 @@ public struct FunctionSummary: Hashable, Sendable {
     /// For each closure parameter it calls, the regions held at every one of those calls: `withStateLock` calls `body`
     /// holding `self.stateLock`. A parameter it never calls is absent.
     public var calledClosures: [Int: Set<Region>] = [:]
+    /// The closure parameters it calls before any other effect: an assertion inside the closure confines its caller.
+    public var callsClosureFirst: Set<Int> = []
     /// For each parameter, where its value is stored or retained.
     public var stores: [Int: Set<Storage>] = [:]
     /// Where the function's body is confined, by an assertion before anything else it does, or by one in a function

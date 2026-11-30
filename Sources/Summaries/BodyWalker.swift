@@ -10,6 +10,9 @@ enum Callee: Equatable {
     case primitive(Symbol, receiver: String?)
     /// The closure parameter at this index of the function being summarized.
     case closureParameter(Int)
+    /// A call that claims no effect: a standard-library check or conversion (``Catalog/inert``), or a construction of
+    /// a value (`T(…)`, `.some(x)`, `.init(…)`).
+    case inert
     /// Nothing the source proves.
     case unknown
 }
@@ -144,15 +147,38 @@ struct Resolver {
         return .unknown
     }
 
+    /// Whether `expression` names a declared executor test (``Program/executorTests``) on a value whose type conforms to
+    /// its protocol: the path of that value, or nil.
+    func executorTest(_ expression: ExprSyntax) -> String? {
+        let base: ExprSyntax?
+        let name: String
+        if let access = expression.as(MemberAccessExprSyntax.self) {
+            base = access.base
+            name = access.declName.baseName.text
+        } else if let reference = expression.as(DeclReferenceExprSyntax.self) {
+            base = nil
+            name = reference.baseName.text
+        } else {
+            return nil
+        }
+        let receiverType = base.map { type(of: $0) } ?? enclosingType
+        guard let receiverType,
+            corpus.executorTests.contains(where: {
+                $0.requirement == name && corpus.type(receiverType, matches: $0.protocol)
+            })
+        else { return nil }
+        return base.map { path(of: $0) } ?? "self"
+    }
+
     /// What `call` resolves to.
     func resolve(_ call: FunctionCallExprSyntax) -> Callee {
         let labels = Self.labels(of: call)
         if let reference = call.calledExpression.as(DeclReferenceExprSyntax.self) {
             return resolveBare(reference.baseName.text, labels: labels)
         }
-        guard let access = call.calledExpression.as(MemberAccessExprSyntax.self), let base = access.base else {
-            return .unknown
-        }
+        guard let access = call.calledExpression.as(MemberAccessExprSyntax.self) else { return .unknown }
+        // `.some(x)`, `.init(…)`, `.failure(e)`: an implicit member constructs a value of the contextual type.
+        guard let base = access.base else { return .inert }
         let name = access.declName.baseName.text
         let receiver = path(of: base)
         // A static member on a type name: `UnsafeMutablePointer<UInt8>.allocate(capacity:)`, `Unmanaged.passRetained`.
@@ -182,6 +208,7 @@ struct Resolver {
         if let index = declaration.parameters.firstIndex(where: { $0.name == name && $0.isClosure }) {
             return .closureParameter(index)
         }
+        if Catalog.inert.contains(name), corpus.byName[name] == nil, locals[name] == nil { return .inert }
         // A local or a stored property of that name is a closure value, not a function.
         if locals[name] != nil { return .unknown }
         if let type = enclosingType {
@@ -191,6 +218,10 @@ struct Resolver {
             }
         }
         if let key = uniqueFunction(type: nil, name: name, labels: labels) { return .function(key, receiver: nil) }
+        // `T(…)` for a type the sources or the catalog do not declare an initializer body for: a value constructed.
+        if name.first?.isUppercase == true, uniqueFunction(type: name, name: "init", labels: labels) == nil {
+            return .inert
+        }
         // A catalog free function, unless the sources declare anything of that name.
         if corpus.byName[name] == nil, let symbol = primitive(type: nil, name: name, labels: labels, isStatic: false) {
             return .primitive(symbol, receiver: nil)
@@ -508,19 +539,24 @@ struct BodyWalker {
         switch callee {
         case .closureParameter(let index):
             record(called: index, held: held)
+            if !acted { summary.callsClosureFirst.insert(index) }
             acted = true
             return held
         case .primitive(let symbol, let receiver):
             return applyPrimitive(symbol, receiver: receiver, call: call, closures: closures, held: held)
         case .function(let key, let receiver):
             return applyFunction(key, receiver: receiver, call: call, held: held)
+        case .inert:
+            if !isAssertion(call), !call.calledExpression.is(MemberAccessExprSyntax.self) {
+                // A construction `T(…)` acts (it runs an initializer); a check does not.
+                if call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text.first?.isUppercase == true {
+                    acted = true
+                }
+            }
+            return held
         case .unknown:
-            // `.onQueue(q)`, `.init(…)`: an implicit member constructs a value; no effect is claimed for it.
-            let implicitMember =
-                call.calledExpression.as(MemberAccessExprSyntax.self)?.base == nil
-                && call.calledExpression.is(MemberAccessExprSyntax.self)
-            if !implicitMember { summary.unresolvedCalls += 1 }
-            if !isAssertion(call), !implicitMember { acted = true }
+            summary.unresolvedCalls += 1
+            acted = true
             return held
         }
     }
@@ -543,8 +579,12 @@ struct BodyWalker {
             }
             // A callee that asserts at its entry, called before anything else, confines this body too; the call is an
             // effect either way.
-            if !acted, receiver == "self" || receiver == nil {
-                summary.confinement.formUnion(calleeSummary.confinement)
+            // Its domains are named from its `self`: seen from here, through the receiver.
+            let wasActing = acted
+            if !wasActing {
+                for domain in calleeSummary.confinement.sorted() {
+                    if let seen = rebase(domain, receiver: receiver ?? "self") { summary.confinement.insert(seen) }
+                }
             }
             acted = true
             let arguments = call.map { argumentPaths(of: $0, key: key) } ?? [:]
@@ -552,7 +592,11 @@ struct BodyWalker {
                 for (position, argument) in closureArguments(of: call) {
                     guard let regions = calleeSummary.calledClosures[position] else { continue }
                     let inside = held + rebase(regions, receiver: receiver, arguments: arguments).sorted()
+                    // A callee whose first act is to call the closure (`debugOnly { … }`) runs it at once: what the
+                    // closure asserts first, the caller asserts.
+                    if !wasActing, calleeSummary.callsClosureFirst.contains(position) { acted = false }
                     _ = walkArgument(argument, held: inside)
+                    acted = true
                 }
                 for (position, argument) in call.arguments.enumerated() {
                     guard let stored = calleeSummary.stores[position],
@@ -921,6 +965,7 @@ struct BodyWalker {
     /// stored one (`Thread.current == self.thread`, `pthread_equal(pthread_self(), self.thread) != 0`); a getter or
     /// function of the sources whose summary tests one. Nil otherwise.
     func condition(of expression: ExprSyntax) -> Domain? {
+        if let path = resolver.executorTest(expression) { return .executor(path) }
         if let access = expression.as(MemberAccessExprSyntax.self),
             access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "Thread",
             access.declName.baseName.text == "isMainThread"
@@ -986,6 +1031,7 @@ struct BodyWalker {
         case .actor(let path): return rebase(path, receiver: receiver).map(Domain.actor)
         case .lockOwner(let path): return rebase(path, receiver: receiver).map(Domain.lockOwner)
         case .thread(let path): return rebase(path, receiver: receiver).map(Domain.thread)
+        case .executor(let path): return rebase(path, receiver: receiver).map(Domain.executor)
         }
     }
 
