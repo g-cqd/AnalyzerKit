@@ -94,8 +94,17 @@ struct ControlFlowBuilder {
         return id
     }
 
+    /// Edges from `opens` to `target`, of their own kind or of `kind`. An outcome of a condition is not replaced: it
+    /// reaches a join of its own, which takes the `kind` edge (a loop body ending in `if c { … }` returns to the head
+    /// on `c`'s false edge, and a rule that learns from `c` must see it).
     private mutating func connect(_ opens: [Open], to target: Int, as kind: Kind? = nil) {
         for open in opens {
+            if let kind, kind != open.kind, open.kind == .whenTrue || open.kind == .whenFalse {
+                let join = makeNode(.join, syntax: nil, line: 0)
+                nodes[open.node].successors.append(ControlFlowGraph.Edge(kind: open.kind, target: join))
+                nodes[join].successors.append(ControlFlowGraph.Edge(kind: kind, target: target))
+                continue
+            }
             let edge = ControlFlowGraph.Edge(kind: kind ?? open.kind, target: target)
             if !nodes[open.node].successors.contains(edge) { nodes[open.node].successors.append(edge) }
         }

@@ -110,6 +110,14 @@ extension ControlFlowGraph {
         #expect(route.contains { kept.nodes[$0].isDeferred })
     }
 
+    @Test func `a condition that ends a loop body keeps its outcome on the way back to the head`() {
+        let g = graph("func f() {\n while go() {\n  if done() {\n   stop()\n  }\n }\n}")
+        let condition = g.nodes.first { $0.line == 3 && $0.kind == .condition }!
+        #expect(condition.successors.map(\.kind).sorted { "\($0)" < "\($1)" } == [.whenFalse, .whenTrue])
+        let back = g.nodes.flatMap(\.successors).filter { $0.kind == .back }
+        #expect(!back.isEmpty && back.allSatisfy { g.nodes[$0.target].line == 2 })
+    }
+
     @Test func `a do with a catch-all stops a throw and one without passes it on`() {
         let caught = graph("func f() throws {\n do {\n  try a()\n } catch {\n  recover()\n }\n}")
         #expect(!caught.reaches(.threw) && caught.reaches(.fellOff))
