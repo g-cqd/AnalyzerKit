@@ -25,7 +25,7 @@
   "commands": [
     {
       "id": "precision-ratchet",
-      "run": "Scripts/precision-ratchet.py .ci/precision/corpus.json .ci/precision/baseline.json",
+      "run": "swift Scripts/precision-ratchet.swift .ci/precision/corpus.json .ci/precision/baseline.json",
       "after": "quality",
       "title": "Quality · Precision Ratchet"
     }

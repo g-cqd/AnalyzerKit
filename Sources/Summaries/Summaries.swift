@@ -1,6 +1,7 @@
 import Foundation
 import Primitives
 import SwiftSyntax
+import Synchronization
 
 /// A lock or a serial queue, named by the access path that reaches it from the function: `self.lock`,
 /// `self._storage.lock`, `local:queue`.
@@ -330,16 +331,20 @@ func concurrentMap<Element, Result>(_ elements: [Element], _ body: (Element) -> 
     return slots.values
 }
 
-/// Results written by index from several threads.
+/// Results written by index from several threads, synchronized with `Synchronization.Mutex`.
 private final class Slots<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [Value?]
+    private let storage: Mutex<[UncheckedSendable<Value>?]>
 
-    init(count: Int) { storage = Array(repeating: nil, count: count) }
+    init(count: Int) { storage = Mutex(Array(repeating: nil, count: count)) }
 
-    func set(_ index: Int, _ value: Value) { lock.withLock { storage[index] = value } }
+    func set(_ index: Int, _ value: Value) {
+        let wrapped = UncheckedSendable(value)
+        storage.withLock { $0[index] = wrapped }
+    }
 
-    var values: [Value] { lock.withLock { storage.map { $0! } } }
+    var values: [Value] {
+        storage.withLock { $0 }.map { $0!.value }
+    }
 }
 
 /// A value read by several threads that never mutate it.
