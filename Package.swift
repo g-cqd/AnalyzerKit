@@ -12,7 +12,7 @@ let strictSwiftSettings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "analyzerkit",
+    name: "AnalyzerKit",
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "AnalyzerCLI", targets: ["AnalyzerCLI"]),
@@ -34,7 +34,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.7.6"),
-        .package(url: "https://github.com/Aemi-Studio/aemi.git", revision: "4a09fe9f7d8a0d3d3b0b406456e842eb7064a654"),
+        .package(url: "https://github.com/g-cqd/Aemi.git", revision: "3086356640a9d5128a5fb460058c84c8ef1e7530"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
         .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
         .package(
@@ -43,9 +43,9 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            revision: "49a3d23c1811a5ca2fbe88f67b71c2e6f1c899dc"
+            revision: "e1d51a7d71c20f8440c4ccce7d687e8dee7ba8a7"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "32d0bf127de787da81b3d606931556317dff5b1d"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "b0a21e0f42ee2490931fa12fd0f8e2c78ed3e127"),
     ],
     targets: [
         .target(
@@ -78,7 +78,7 @@ let package = Package(
             name: "Suppression",
             dependencies: [
                 "CorpusScan", .product(name: "SwiftSyntax", package: "swift-syntax"),
-                .product(name: "AemiKernels", package: "aemi"),
+                .product(name: "AemiKernels", package: "Aemi"),
                 .product(name: "AemiProtobuf", package: "AemiProtobuf"),
                 .product(name: "AemiProtobufCore", package: "AemiProtobuf"),
             ],
@@ -96,8 +96,8 @@ let package = Package(
         .target(
             name: "IndexStoreSupport",
             dependencies: [
-                "SourceCorpus", "ProjectModel", "ReportSupport", .product(name: "AemiKernel", package: "aemi"),
-                .product(name: "AemiProcess", package: "aemi"),
+                "SourceCorpus", "ProjectModel", "ReportSupport", .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiProcess", package: "Aemi"),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
                 .product(name: "IndexStoreDB", package: "indexstore-db", condition: .when(platforms: [.macOS])),
                 .product(name: "Subprocess", package: "swift-subprocess"),
@@ -112,7 +112,7 @@ let package = Package(
                 .product(name: "IndexStoreDB", package: "indexstore-db", condition: .when(platforms: [.macOS])),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
-                .product(name: "AemiProcess", package: "aemi"),
+                .product(name: "AemiProcess", package: "Aemi"),
             ],
             swiftSettings: strictSwiftSettings
         ),
@@ -120,7 +120,7 @@ let package = Package(
             name: "ProjectModel",
             dependencies: [
                 "SourceCorpus",
-                .product(name: "AemiFileSystem", package: "aemi"),
+                .product(name: "AemiFileSystem", package: "Aemi"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
@@ -130,12 +130,12 @@ let package = Package(
         .target(
             name: "SourceCorpus",
             dependencies: [
-                .product(name: "AemiKernel", package: "aemi"),
-                .product(name: "AemiKernels", package: "aemi"),
-                .product(name: "AemiIO", package: "aemi"),
-                .product(name: "AemiFileSystem", package: "aemi"),
-                .product(name: "AemiRuntime", package: "aemi"),
-                .product(name: "AemiDigest", package: "aemi"),
+                .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiKernels", package: "Aemi"),
+                .product(name: "AemiIO", package: "Aemi"),
+                .product(name: "AemiFileSystem", package: "Aemi"),
+                .product(name: "AemiRuntime", package: "Aemi"),
+                .product(name: "AemiDigest", package: "Aemi"),
             ],
             swiftSettings: strictSwiftSettings
         ),
@@ -143,9 +143,9 @@ let package = Package(
             name: "CorpusScan",
             dependencies: [
                 "SourceCorpus",
-                .product(name: "AemiRuntime", package: "aemi"),
-                .product(name: "AemiKernel", package: "aemi"),
-                .product(name: "AemiIO", package: "aemi"),
+                .product(name: "AemiRuntime", package: "Aemi"),
+                .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiIO", package: "Aemi"),
                 .product(name: "AemiJSON", package: "AemiJSON"),
                 .product(name: "AemiProtobufCore", package: "AemiProtobuf"),
                 .product(name: "AemiProtobuf", package: "AemiProtobuf"),
@@ -161,8 +161,8 @@ let package = Package(
             name: "ControlFlow",
             dependencies: [
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
-                .product(name: "AemiKernel", package: "aemi"),
-                .product(name: "AemiRuntime", package: "aemi"),
+                .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiRuntime", package: "Aemi"),
             ],
             swiftSettings: strictSwiftSettings
         ),
@@ -180,7 +180,7 @@ let package = Package(
             dependencies: [
                 "Primitives",
                 "ProjectModel",
-                .product(name: "AemiKernel", package: "aemi"),
+                .product(name: "AemiKernel", package: "Aemi"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
             ],
