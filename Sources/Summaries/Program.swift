@@ -58,6 +58,9 @@ struct FunctionDeclaration {
     let isFilePrivate: Bool
     /// A computed property's getter, called by naming the property.
     var isGetter = false
+    /// An initializer: summarized (what it stores of its parameters), but no method of its type's rules, since its
+    /// object is not shared before it returns.
+    var isInitializer = false
     /// Where its body is: the UTF-8 offset of its declaration (a function) or binding (a getter) in the file's active
     /// source; nil without a body. Bodies are parsed again when walked (``Program/parse(_:)``), so no syntax tree
     /// outlives the walk of its file.
@@ -68,6 +71,10 @@ struct FunctionDeclaration {
 /// A stored property: its type when the source states it, and for a dispatch queue whether it is serial.
 struct Member {
     let type: String?
+    /// `weak` or `unowned`: the property does not keep its value alive.
+    var isWeak = false
+    /// `static` or `class`: a property of the type, not of each value.
+    var isStatic = false
     /// Whether the property is initialized with a serial dispatch queue (``SerialQueue``): nil when it is not a queue
     /// or the source does not show which kind.
     let isSerialQueue: Bool?
@@ -93,6 +100,8 @@ public struct Program {
     /// actor (`MainActor`, or a `@globalActor` type of the sources) the type is annotated with.
     public private(set) var isolation: [String: String] = [:]
     var attributesByType: [String: [String]] = [:]
+    /// The classes and actors the sources declare.
+    public private(set) var referenceTypes: Set<String> = []
     /// Boolean requirements of protocols that test whether the caller runs on the conforming value's own executor
     /// (`EventLoop.inEventLoop`). Declared by the project (``Program/init(sources:conditions:executorTests:)``), never
     /// inferred from a name: a conformance may implement the requirement any way, and only the protocol's contract says
@@ -127,6 +136,7 @@ public struct Program {
             for (type, list) in collector.supertypes { supertypes[type, default: []] += list }
             for (type, list) in collector.attributes { attributesByType[type, default: []] += list }
             for type in collector.actors { isolation[type] = "actor" }
+            referenceTypes.formUnion(collector.referenceTypes)
 
             globalActors.formUnion(collector.globalActors)
             references.merge(collector.references, uniquingKeysWith: +)
@@ -166,9 +176,24 @@ public struct Program {
     public func methods(of type: String) -> [FunctionKey] {
         functions.keys.filter { key in
             guard key.type == type, let declaration = functions[key] else { return false }
-            return !declaration.isStatic && !declaration.isGetter && declaration.location != nil
+            return !declaration.isStatic && !declaration.isGetter && !declaration.isInitializer
+                && declaration.location != nil
         }
         .sorted()
+    }
+
+    /// A stored instance property of `type` or of a supertype the sources declare: its type (resolved, nil when the
+    /// source does not state it) and whether it is `weak` or `unowned`. Nil for none, or a `static` one.
+    public func storedProperty(_ name: String, of type: String) -> (type: String?, isWeak: Bool)? {
+        guard let found = member(name, of: type), !found.isStatic else { return nil }
+        return (found.type, found.isWeak)
+    }
+
+    /// The file of a function and the line of a UTF-8 offset in its active source.
+    public func location(of key: FunctionKey, offset: Int) -> (path: String, line: Int)? {
+        guard let path = functions[key]?.path, let source = activeSources[path] else { return nil }
+        let line = 1 + source.utf8.prefix(offset).reduce(0) { $0 + ($1 == UInt8(ascii: "\n") ? 1 : 0) }
+        return (path, line)
     }
 
     /// Every type that has an instance method with a body, sorted.
@@ -196,6 +221,8 @@ public struct Program {
             for (name, member) in list {
                 resolvedMembers[type, default: [:]][name] = Member(
                     type: member.type.map { resolve($0, in: type) },
+                    isWeak: member.isWeak,
+                    isStatic: member.isStatic,
                     isSerialQueue: member.isSerialQueue
                 )
             }
@@ -286,6 +313,8 @@ private final class DeclarationCollector: SyntaxVisitor {
     var attributes: [String: [String]] = [:]
     var actors: Set<String> = []
     var globalActors: Set<String> = []
+    /// Classes and actors: values held by reference.
+    var referenceTypes: Set<String> = []
 
     private var stack: [String] = []
 
@@ -307,16 +336,18 @@ private final class DeclarationCollector: SyntaxVisitor {
         _ name: String,
         inherits: InheritanceClauseSyntax?,
         attributes: AttributeListSyntax,
-        isActor: Bool = false
+        isActor: Bool = false,
+        isReference: Bool = false
     ) -> SyntaxVisitorContinueKind {
         enter(name, inherits: inherits)
         if isActor, let type = stack.last { actors.insert(type) }
+        if isActor || isReference, let type = stack.last { referenceTypes.insert(type) }
         recordAttributes(attributes)
         return .visitChildren
     }
 
     override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
-        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes, isReference: true)
     }
     override func visitPost(_ node: ClassDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -362,8 +393,8 @@ private final class DeclarationCollector: SyntaxVisitor {
                 var declaration = FunctionDeclaration(
                     key: FunctionKey(type: type, name: name, labels: []),
                     parameters: [],
-                    isStatic: node.modifiers.contains { ["static", "class"].contains($0.name.text) },
-                    isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
+                    isStatic: Self.has(node.modifiers, "static", "class"),
+                    isFilePrivate: Self.has(node.modifiers, "private", "fileprivate"),
                     location: binding.position.utf8Offset,
                     path: path
                 )
@@ -377,14 +408,36 @@ private final class DeclarationCollector: SyntaxVisitor {
             let memberType = annotated ?? inferred
             members[type, default: [:]][name] = Member(
                 type: memberType,
+                isWeak: Self.has(node.modifiers, "weak", "unowned"),
+                isStatic: Self.has(node.modifiers, "static", "class"),
                 isSerialQueue: memberType == "DispatchQueue" ? initializer.flatMap(Self.isSerialQueue) : nil
             )
         }
         return .skipChildren
     }
 
+    /// Whether `modifiers` has one of `names`.
+    static func has(_ modifiers: DeclModifierListSyntax, _ names: String...) -> Bool {
+        modifiers.contains { names.contains($0.name.text) }
+    }
+
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
-        let parameters = node.signature.parameterClause.parameters.map { parameter in
+        declareFunction(node.name.text, node.signature, node.modifiers, node.body, at: node.position)
+    }
+
+    override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+        declareFunction("init", node.signature, node.modifiers, node.body, at: node.position, isInitializer: true)
+    }
+
+    private func declareFunction(
+        _ name: String,
+        _ signature: FunctionSignatureSyntax,
+        _ modifiers: DeclModifierListSyntax,
+        _ body: CodeBlockSyntax?,
+        at position: AbsolutePosition,
+        isInitializer: Bool = false
+    ) -> SyntaxVisitorContinueKind {
+        let parameters = signature.parameterClause.parameters.map { parameter in
             let typeText = parameter.type.trimmedDescription
             let isClosure = typeText.contains("->")
             return FunctionDeclaration.Parameter(
@@ -395,19 +448,18 @@ private final class DeclarationCollector: SyntaxVisitor {
                 hasDefault: parameter.defaultValue != nil
             )
         }
-        let isStatic = node.modifiers.contains { ["static", "class"].contains($0.name.text) }
-        functions.append(
-            FunctionDeclaration(
-                key: FunctionKey(type: stack.last, name: node.name.text, labels: parameters.map(\.label)),
-                parameters: parameters,
-                isStatic: isStatic,
-                isFilePrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
-                location: node.body == nil ? nil : node.position.utf8Offset,
-                path: path
-            )
+        var declaration = FunctionDeclaration(
+            key: FunctionKey(type: stack.last, name: name, labels: parameters.map(\.label)),
+            parameters: parameters,
+            isStatic: Self.has(modifiers, "static", "class"),
+            isFilePrivate: Self.has(modifiers, "private", "fileprivate"),
+            location: body == nil ? nil : position.utf8Offset,
+            path: path
         )
+        declaration.isInitializer = isInitializer
+        functions.append(declaration)
         // The body's references count; nested functions in it are locals, not members.
-        if let body = node.body { countReferences(in: body) }
+        if let body { countReferences(in: body) }
         return .skipChildren
     }
 
@@ -516,6 +568,11 @@ private final class BodyFinder: SyntaxVisitor {
     var bodies: [Int: CodeBlockSyntax] = [:]
 
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        if let body = node.body { bodies[node.position.utf8Offset] = body }
+        return .skipChildren
+    }
+
+    override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
         if let body = node.body { bodies[node.position.utf8Offset] = body }
         return .skipChildren
     }

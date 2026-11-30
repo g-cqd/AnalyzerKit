@@ -226,15 +226,35 @@ struct Resolver {
             }
         }
         if let key = uniqueFunction(type: nil, name: name, labels: labels) { return .function(key, receiver: nil) }
-        // `T(…)` for a type the sources or the catalog do not declare an initializer body for: a value constructed.
-        if name.first?.isUppercase == true, uniqueFunction(type: name, name: "init", labels: labels) == nil {
-            return .inert
+        // `T(…)`: the initializer the sources declare for it, or a value constructed.
+        if name.first?.isUppercase == true {
+            let type = corpus.resolve(name, in: enclosingType)
+            if let key = uniqueFunction(type: type, name: "init", labels: labels) {
+                return .function(key, receiver: nil)
+            }
+            if corpus.byName["init"]?.contains(where: { $0.type == type }) != true { return .inert }
         }
         // A catalog free function, unless the sources declare anything of that name.
         if corpus.byName[name] == nil, let symbol = primitive(type: nil, name: name, labels: labels, isStatic: false) {
             return .primitive(symbol, receiver: nil)
         }
         return .unknown
+    }
+
+    /// The initializer of the sources `T(…)` or `T.init(…)` runs, for a type `T` the sources declare; nil otherwise.
+    func initializer(_ call: FunctionCallExprSyntax) -> FunctionKey? {
+        var called = call.calledExpression
+        if let access = called.as(MemberAccessExprSyntax.self), access.declName.baseName.text == "init",
+            let base = access.base
+        {
+            called = base
+        }
+        guard let name = called.as(DeclReferenceExprSyntax.self)?.baseName.text, name.first?.isUppercase == true,
+            locals[name] == nil
+        else { return nil }
+        let type = corpus.resolve(name, in: enclosingType)
+        guard corpus.types.contains(type) else { return nil }
+        return uniqueFunction(type: type, name: "init", labels: Self.labels(of: call))
     }
 
     /// The one function of the sources the call can mean; nil for none or several.
@@ -654,11 +674,18 @@ struct BodyWalker {
                     if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call, detail: call) }
                 }
                 for (position, argument) in call.arguments.enumerated() {
-                    guard let stored = calleeSummary.stores[position],
-                        let parameter = parameterIndex(argument.expression)
-                    else { continue }
-                    summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+                    guard let stored = calleeSummary.stores[position] else { continue }
+                    if Self.isSelf(argument.expression) {
+                        storeSelf(rebase(stored, receiver: receiver), at: call)
+                    } else if let parameter = parameterIndex(argument.expression) {
+                        summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+                    }
                 }
+            }
+            // A method of `self` that stores its `self` stores this one.
+            if receiver == "self", !calleeSummary.selfStores.isEmpty, let anchor = anchors.last ?? call.map(Syntax.init)
+            {
+                storeSelf(Set(calleeSummary.selfStores.keys), at: anchor)
             }
             // What the callee leaves held, or releases.
             var after = held + rebase(calleeSummary.acquires, receiver: receiver, arguments: arguments).sorted()
@@ -733,15 +760,18 @@ struct BodyWalker {
         }
         // Retention: a parameter handed to a retaining primitive is kept by its owner.
         for retention in Catalog.retentions where retention.call == symbol {
-            guard let argument = argument(retention.retained, of: call), let parameter = parameterIndex(argument)
-            else { continue }
+            guard let argument = argument(retention.retained, of: call) else { continue }
             let owner: String
             switch retention.owner {
             case .receiver: owner = receiver ?? "unknown"
             case .process: owner = "process"
             default: owner = "result"
             }
-            summary.stores[parameter, default: []].insert(.retained(id: retention.id, owner: owner))
+            if Self.isSelf(argument) {
+                storeSelf([.retained(id: retention.id, owner: owner)], at: call)
+            } else if let parameter = parameterIndex(argument) {
+                summary.stores[parameter, default: []].insert(.retained(id: retention.id, owner: owner))
+            }
         }
         return held
     }
@@ -1122,11 +1152,44 @@ struct BodyWalker {
 
     /// `x = p`, `self.x.y = p`, `self.handlers[k] = p`: a parameter stored into a member.
     private mutating func recordStore(target: ExprSyntax, value: ExprSyntax) {
-        guard let parameter = parameterIndex(value) else { return }
         var target = target
         if let subscriptCall = target.as(SubscriptCallExprSyntax.self) { target = subscriptCall.calledExpression }
         guard let path = resolver.path(of: target), path.hasPrefix("self.") else { return }
-        summary.stores[parameter, default: []].insert(.member(path))
+        var value = value
+        while let wrapped = value.as(TryExprSyntax.self)?.expression ?? value.as(AwaitExprSyntax.self)?.expression {
+            value = wrapped
+        }
+        if Self.isSelf(value) {
+            storeSelf([.member(path)], at: value)
+        } else if let parameter = parameterIndex(value) {
+            summary.stores[parameter, default: []].insert(.member(path))
+        } else if let call = value.as(FunctionCallExprSyntax.self), let key = resolver.initializer(call),
+            callees.insert(key).inserted || true, let initializer = summaries[key]
+        {
+            // `self.child = Child(owner: self)`: what the initializer stores in its `self` is stored in `self.child`.
+            for (position, argument) in call.arguments.enumerated() {
+                guard let stored = initializer.stores[position] else { continue }
+                let seen = rebase(stored, receiver: path)
+                if Self.isSelf(argument.expression) {
+                    storeSelf(seen, at: value)
+                } else if let parameter = parameterIndex(argument.expression) {
+                    summary.stores[parameter, default: []].formUnion(seen)
+                }
+            }
+        }
+    }
+
+    /// `self`, as a value.
+    static func isSelf(_ expression: ExprSyntax) -> Bool {
+        expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "self"
+    }
+
+    /// `self` kept where `storages` say, from the statement `node` is in: the first offset of each is kept.
+    private mutating func storeSelf(_ storages: Set<Storage>, at node: some SyntaxProtocol) {
+        let offset = (anchors.first ?? Syntax(node)).positionAfterSkippingLeadingTrivia.utf8Offset
+        for storage in storages where storage != .member("self") {
+            summary.selfStores[storage] = min(summary.selfStores[storage] ?? offset, offset)
+        }
     }
 
     /// The lifetime an expression acquires: a catalog acquisition whose result holds it.

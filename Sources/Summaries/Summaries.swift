@@ -71,6 +71,10 @@ public struct FunctionSummary: Hashable, Sendable {
     public var callsClosureFirst: Set<Int> = []
     /// For each parameter, where its value is stored or retained.
     public var stores: [Int: Set<Storage>] = [:]
+    /// Where it stores its own `self`, directly (`child.owner = self`), through a call that stores the argument
+    /// (`child.attach(self)`), or through an initializer whose value it stores (`self.child = Child(owner: self)`):
+    /// each with the UTF-8 offset of the first statement that does, in its file's active source.
+    public var selfStores: [Storage: Int] = [:]
     /// Where the function's body is confined, by an assertion before anything else it does, or by one in a function
     /// it calls that way (`assertInEventLoop` → `preconditionInEventLoop` → `precondition(inEventLoop)`).
     public var confinement: Set<Domain> = []
