@@ -31,6 +31,8 @@ public struct Access: Hashable, Sendable {
     /// before it, a local derived from the read. A read of the same section as the write is current, so only the
     /// reads of earlier sections are listed.
     public let dependsOn: Set<Int>
+    /// For a write, the reads of its own section it depends on: a re-check made where the write is, which it rests on.
+    public let currentDependencies: Set<Int>
     /// For a write, the reads it runs after an exit on (a `guard`, an `if … { return }`), in any section: what it
     /// backs off on.
     public let guardedBy: Set<Int>
@@ -166,7 +168,7 @@ struct AccessRecording {
         let location = converter.location(for: node.positionAfterSkippingLeadingTrivia)
         let id = accesses.count
         // A read of the write's own section is current; only reads of other sections can be stale.
-        let current = Set(dependsOn.filter { accesses[$0].section != section })
+        let earlier = Set(dependsOn.filter { accesses[$0].section != section })
         accesses.append(
             Access(
                 id: id,
@@ -176,7 +178,8 @@ struct AccessRecording {
                 column: location.column,
                 section: section,
                 held: Set(held),
-                dependsOn: kind == .write ? current : [],
+                dependsOn: kind == .write ? earlier : [],
+                currentDependencies: kind == .write ? dependsOn.subtracting(earlier) : [],
                 guardedBy: kind == .write ? guards.reduce(into: Set<Int>()) { $0.formUnion($1) } : [],
                 isDeferred: inDefer
             )

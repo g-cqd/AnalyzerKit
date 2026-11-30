@@ -313,4 +313,44 @@ import Testing
         )
         #expect(staleWrites(result, "state.tasks").count == 1)
     }
+
+    @Test func `a lock's receiver is a handle, not a read of the state it protects`() {
+        let result = accesses(
+            """
+            final class Holder {
+                struct State { var held = 0; var waiter = 0 }
+                private let state = Mutex(State())
+                func take() {
+                    state.withLock { state in state.waiter = 0 }
+                }
+            }
+            """,
+            "Holder",
+            "take"
+        )
+        #expect(result?.accesses.map(\.member) == ["state.waiter"])
+    }
+
+    @Test func `a re-check where the write is, is a current dependency`() {
+        let result = accesses(
+            """
+            final class Factory {
+                private let instances = Mutex([Int: Int]())
+                func make(_ key: Int) -> Int {
+                    if let cached = instances.withLock({ $0[key] }) { return cached }
+                    return instances.withLock { dict in
+                        if let existing = dict[key] { return existing }
+                        dict[key] = 1
+                        return 1
+                    }
+                }
+            }
+            """,
+            "Factory",
+            "make",
+            ["_"]
+        )
+        let write = result?.accesses.first { $0.kind == .write }
+        #expect(write.map { !$0.currentDependencies.isEmpty } == true)
+    }
 }

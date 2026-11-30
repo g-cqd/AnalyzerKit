@@ -509,7 +509,7 @@ struct BodyWalker {
         if let call = Syntax(node).as(FunctionCallExprSyntax.self) {
             // The arguments of an assertion are what it checks, not effects before it.
             let actedBefore = acted
-            if let base = call.calledExpression.as(MemberAccessExprSyntax.self)?.base {
+            if let base = call.calledExpression.as(MemberAccessExprSyntax.self)?.base, !isHandleCall(call, base: base) {
                 held = evaluate(base, held: held)
             }
             for argument in call.arguments where !argument.expression.is(ClosureExprSyntax.self) {
@@ -897,6 +897,20 @@ struct BodyWalker {
         let name = String(path.dropFirst("self.".count))
         guard !name.contains(".") else { return false }
         return corpus.member(name, of: type)?.isSerialQueue == true
+    }
+
+    /// Whether `call` is made on a lock, a queue or a value's storage handle named by a path (`self.lock.lock()`,
+    /// `self.state.withLock { … }`, `queue.sync { … }`): the receiver is a handle, not state the call reads.
+    private func isHandleCall(_ call: FunctionCallExprSyntax, base: ExprSyntax) -> Bool {
+        guard base.is(DeclReferenceExprSyntax.self) || base.is(MemberAccessExprSyntax.self),
+            case .primitive(let symbol, _) = resolver.resolve(call)
+        else { return false }
+        return Catalog.exclusions.contains {
+            $0.acquire.contains(symbol) || $0.release.contains(symbol) || $0.scoped.contains(symbol)
+        }
+            || Catalog.serialQueues.contains { $0.runs.contains(symbol) }
+            || Catalog.projections.contains { $0.call == symbol }
+            || Catalog.confinements.contains { $0.call == symbol }
     }
 
     /// Whether `call` resolves to a catalog confinement assertion.
