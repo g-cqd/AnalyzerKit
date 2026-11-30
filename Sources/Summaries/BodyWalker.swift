@@ -256,18 +256,26 @@ struct Resolver {
     private func uniqueFunction(type: String?, name: String, labels: (explicit: [String], trailing: Int))
         -> FunctionKey?
     {
-        let candidates = (corpus.byName[name] ?? []).filter { key in
-            guard let declaration = corpus.functions[key] else { return false }
-            let sameType: Bool
-            if let type {
-                sameType = key.type.map { corpus.type(type, matches: $0) } ?? false
-            } else {
-                sameType = key.type == nil
+        let pool: [FunctionKey]
+        if let type {
+            var found: [FunctionKey] = []
+            var seen: Set<String> = []
+            for owner in corpus.matchingOwners(of: type) where seen.insert(owner).inserted {
+                if let list = corpus.byTypeAndName[.init(type: owner, name: name)] { found += list }
             }
-            return sameType && !corpus.ambiguous.contains(key)
-                && Self.matches(labels, key.labels, defaults: declaration.parameters.map(\.hasDefault))
+            pool = found
+        } else {
+            pool = corpus.byTypeAndName[.init(type: nil, name: name)] ?? []
         }
-        return candidates.count == 1 ? candidates[0] : nil
+        var matched: FunctionKey?
+        for key in pool {
+            guard !corpus.ambiguous.contains(key), let declaration = corpus.functions[key],
+                Self.matches(labels, key.labels, defaults: declaration.parameters.map(\.hasDefault))
+            else { continue }
+            if matched != nil { return nil }
+            matched = key
+        }
+        return matched
     }
 
     /// The catalog symbol the call means: same name, a receiver type that matches, labels that fit.

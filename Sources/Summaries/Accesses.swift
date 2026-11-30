@@ -105,7 +105,8 @@ extension Summaries {
             let file = corpus.parse(group.path)
             return group.keys.compactMap { key -> FunctionAccesses? in
                 guard let declaration = corpus.functions[key], let body = file.body(of: declaration) else { return nil }
-                return accesses(of: key, declaration: declaration, body: body, converter: file.converter, in: corpus)
+                guard let converter = file.converter else { return nil }
+                return accesses(of: key, declaration: declaration, body: body, converter: converter, in: corpus)
             }
         }
         var result: [FunctionKey: FunctionAccesses] = [:]

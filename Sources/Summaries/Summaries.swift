@@ -133,13 +133,14 @@ public struct Summaries: Sendable {
         // computed from the previous round's summaries only, so the order within a round does not matter: it walks one
         // file at a time, parsed again and released.
         var pending = demand.map { Array(Set($0).intersection(corpus.functions.keys)).sorted() } ?? corpus.functionKeys
-        var walkedEver = Set(pending)
         var changed: Set<FunctionKey> = []
         var round = 0
         var sizes: [(functions: Int, files: Int)] = []
         // Each function's call sites from its latest walk. A function is walked again only when a callee's summary
         // changed, so its latest walk used its callees' final summaries: these are the final call sites.
         var latestSites: [FunctionKey: [(callee: FunctionKey, held: Set<Region>)]] = [:]
+        // Demand tracks which callees have already been queued, so each newly discovered callee is checked once.
+        var queued = Set(pending)
         while !pending.isEmpty, round < Self.maximumRounds {
             round += 1
             let groups = corpus.byFile(pending)
@@ -149,7 +150,7 @@ public struct Summaries: Sendable {
             // The files of a round are walked on every core: each walk reads only the previous round's summaries.
             let previous = current
             let walked = concurrentMap(groups) { group in
-                let file = corpus.parse(group.path)
+                let file = corpus.parse(group.path, withLineTable: false)
                 return group.keys.compactMap { key -> Walked? in
                     guard let declaration = corpus.functions[key] else { return nil }
                     let result = BodyWalker.summarize(
@@ -166,22 +167,23 @@ public struct Summaries: Sendable {
                     )
                 }
             }
+            var newlyDiscovered: Set<FunctionKey> = []
             for result in walked.joined() {
                 latestSites[result.key] = result.callSites
-                for callee in result.callees { dependents[callee, default: []].insert(result.key) }
+                for callee in result.callees {
+                    dependents[callee, default: []].insert(result.key)
+                    if demand != nil, !queued.contains(callee), corpus.functions[callee] != nil {
+                        queued.insert(callee)
+                        newlyDiscovered.insert(callee)
+                    }
+                }
                 next[result.key] = result.summary
                 if current[result.key] != result.summary { changed.insert(result.key) }
             }
             current = next
             var affected: Set<FunctionKey> = []
             for key in changed { affected.formUnion(dependents[key] ?? []) }
-            if demand != nil {
-                // Callees reached for the first time are summarized next round; their callers then walk again.
-                for callee in dependents.keys where !walkedEver.contains(callee) && corpus.functions[callee] != nil {
-                    affected.insert(callee)
-                    walkedEver.insert(callee)
-                }
-            }
+            affected.formUnion(newlyDiscovered)
             pending = affected.sorted()
         }
         summaries = current
@@ -190,7 +192,7 @@ public struct Summaries: Sendable {
         roundSizes = sizes
         // Functions still pending when the rounds ran out are walked once more with the last summaries.
         for (path, keys) in corpus.byFile(inconclusive) {
-            let file = corpus.parse(path)
+            let file = corpus.parse(path, withLineTable: false)
             for key in keys {
                 guard let declaration = corpus.functions[key] else { continue }
                 latestSites[key] =

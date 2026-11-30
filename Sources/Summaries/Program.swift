@@ -95,6 +95,13 @@ public struct Program {
     var functions: [FunctionKey: FunctionDeclaration] = [:]
     /// Functions of one base name, for overload resolution; sorted.
     var byName: [String: [FunctionKey]] = [:]
+    /// Functions indexed by `(declaring type, base name)`, so a method lookup checks only the receiver type and its
+    /// supertypes instead of scanning every `init` or `update` across the whole corpus.
+    var byTypeAndName: [TypeMethod: [FunctionKey]] = [:]
+    struct TypeMethod: Hashable {
+        let type: String?
+        let name: String
+    }
     /// Keys declared more than once (a redeclaration in another file): ambiguous, so never resolved.
     var ambiguous: Set<FunctionKey> = []
     /// How many times each name is referenced in the sources (an identifier in an expression, not a declaration's
@@ -135,13 +142,16 @@ public struct Program {
             let bytes = Array(source.utf8)
             let tree = Parser.parse(source: source)
             let walked: SourceFileSyntax
+            let activeText: String
             if let active = conditions.activeSource(bytes, tree: tree) {
-                walked = Parser.parse(source: String(decoding: active, as: UTF8.self))
+                activeText = String(decoding: active, as: UTF8.self)
+                walked = Parser.parse(source: activeText)
             } else {
+                activeText = source
                 walked = tree
             }
             collector.walk(walked)
-            return (collector, walked.description)
+            return (collector, activeText)
         }
         for (index, (collector, active)) in collected.enumerated() {
             let path = sorted[index].path
@@ -167,7 +177,10 @@ public struct Program {
                 }
             }
         }
-        for key in functions.keys.sorted() { byName[key.name, default: []].append(key) }
+        for key in functions.keys.sorted() {
+            byName[key.name, default: []].append(key)
+            byTypeAndName[TypeMethod(type: key.type, name: key.name), default: []].append(key)
+        }
         resolveSpelledTypes()
         computeAncestors()
         typeNames = types.union(Catalog.typeNames)
@@ -176,13 +189,16 @@ public struct Program {
         }
     }
 
-    /// The parsed active source of `path`: its functions' bodies by ``FunctionDeclaration/location``, and its line
-    /// table. Held only while one file's functions are walked.
-    func parse(_ path: String) -> ParsedFile {
+    /// The parsed active source of `path`: its functions' bodies by ``FunctionDeclaration/location``. Held only while
+    /// one file's functions are walked. Pass `withLineTable: true` only when line numbers are needed (`Accesses`).
+    func parse(_ path: String, withLineTable: Bool = true) -> ParsedFile {
         let tree = Parser.parse(source: activeSources[path] ?? "")
         let finder = BodyFinder(viewMode: .sourceAccurate)
         finder.walk(tree)
-        return ParsedFile(bodies: finder.bodies, converter: SourceLocationConverter(fileName: path, tree: tree))
+        return ParsedFile(
+            bodies: finder.bodies,
+            converter: withLineTable ? SourceLocationConverter(fileName: path, tree: tree) : nil
+        )
     }
 
     /// The keys of `keys` grouped by their file, files sorted, keys sorted within each.
@@ -298,6 +314,20 @@ public struct Program {
     /// Whether `type` is `owner`, conforms to it or inherits from it, through the sources and the catalog.
     func type(_ type: String, matches owner: String) -> Bool {
         Catalog.type(type, matches: owner) || (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
+    }
+
+    /// Every type `type` matches (itself and its ancestors in the sources and catalog), for indexed method lookup.
+    func matchingOwners(of type: String) -> [String] {
+        var result: [String] = [type]
+        if let listed = ancestors[type] { result += listed }
+        // Catalog protocols (e.g. `NSLocking` for `NSLock`) whose extensions may appear in the sources.
+        var extra: [String] = []
+        for candidate in result {
+            for (protocolName, conformers) in Catalog.conformances where conformers.contains(candidate) {
+                extra.append(protocolName)
+            }
+        }
+        return result + extra
     }
 
     private mutating func computeAncestors() {
@@ -676,7 +706,7 @@ private final class ReferenceCounter: SyntaxVisitor {
 /// One file parsed again for a walk.
 struct ParsedFile {
     let bodies: [Int: CodeBlockSyntax]
-    let converter: SourceLocationConverter
+    let converter: SourceLocationConverter?
 
     func body(of declaration: FunctionDeclaration) -> CodeBlockSyntax? {
         declaration.location.flatMap { bodies[$0] }
