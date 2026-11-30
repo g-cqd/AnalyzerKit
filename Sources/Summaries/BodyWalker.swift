@@ -389,7 +389,10 @@ struct BodyWalker {
         }
         if let guardStatement = statement.as(GuardStmtSyntax.self) {
             let (after, reads) = evaluateConditions(guardStatement.conditions, held: held)
+            // A `guard`'s body leaves the scope: a boundary inside it is on no path to what follows.
+            let sectionBefore = recording?.section
             _ = walk(guardStatement.body.statements, held: after)
+            if let sectionBefore { recording?.section = sectionBefore }
             // The rest of the block runs only when the guard passed.
             if recording != nil { recording!.guards[recording!.guards.count - 1].formUnion(reads) }
             return after
@@ -450,7 +453,13 @@ struct BodyWalker {
                 recording!.guards[recording!.guards.count - 1].formUnion(conditionReads)
             }
         }
+        // A branch that always leaves, without an `else`: what follows the `if` runs only when it was not taken, so a
+        // boundary inside it is on no path to that code.
+        let sectionBefore = recording?.section
         let then = walk(ifExpression.body.statements, held: after)
+        if let sectionBefore, ifExpression.elseBody == nil, Self.exits(ifExpression.body) {
+            recording?.section = sectionBefore
+        }
         switch ifExpression.elseBody {
         case .none: return intersect(after, then)
         case .codeBlock(let block)?: return intersect(then, walk(block.statements, held: after))
@@ -894,9 +903,10 @@ struct BodyWalker {
         return Self.member(ofPath: path)
     }
 
+    /// The access path of a stored property of `self`, without `self.`: `x`, `x.y`; nil for a path not from `self`.
     static func member(ofPath path: String) -> String? {
-        guard path.hasPrefix("self.") else { return nil }
-        return path.dropFirst("self.".count).split(separator: ".").first.map(String.init)
+        guard path.hasPrefix("self."), path.count > "self.".count else { return nil }
+        return String(path.dropFirst("self.".count))
     }
 
     /// A branch's conditions: what is held after them, and the reads they depend on (directly, or through the locals

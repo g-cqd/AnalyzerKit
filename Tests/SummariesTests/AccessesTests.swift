@@ -11,12 +11,15 @@ import Testing
         return Summaries(corpus).accesses(of: FunctionKey(type: type, name: name, labels: labels), in: corpus)
     }
 
-    /// The writes of `member` that depend on a read of it from an earlier section.
+    /// The writes of `member` that depend on a read of the same state with a boundary on the path between them.
     private func staleWrites(_ result: FunctionAccesses?, _ member: String) -> [Access] {
         guard let result else { return [] }
         return result.accesses.filter { write in
             write.kind == .write && write.member == member
-                && write.dependsOn.contains { result.accesses[$0].member == member }
+                && write.dependsOn.contains { id in
+                    let read = result.accesses[id]
+                    return read.overlaps(write) && result.boundaries(from: read, to: write)?.isEmpty == false
+                }
         }
     }
 
@@ -184,5 +187,54 @@ import Testing
         #expect(program.isolation["C"] == "Storage")
         #expect(program.isolation["D"] == nil)
         #expect(program.methods(of: "B") == [FunctionKey(type: "B", name: "f", labels: [])])
+    }
+
+    @Test func `an await in a branch that returns is on no path to the write after it`() {
+        // WordPress's ImageSaliencyService: coalescing on an in-flight task.
+        let result = accesses(
+            """
+            actor Saliency {
+                private var inflight: [String: Task<Int, Never>] = [:]
+                func rect(_ url: String) async -> Int {
+                    if let existing = inflight[url] {
+                        return await existing.value
+                    }
+                    let task = Task { 1 }
+                    inflight[url] = task
+                    return await task.value
+                }
+            }
+            """,
+            "Saliency",
+            "rect",
+            ["_"]
+        )
+        #expect(staleWrites(result, "inflight").isEmpty)
+    }
+
+    @Test func `different fields of one stored struct are different state`() {
+        let result = accesses(
+            """
+            actor Coordinator {
+                struct State { var marked = false; var reglock = false }
+                private var state = State()
+                func run() async {
+                    if !state.marked {
+                        await work()
+                        state.reglock = true
+                    }
+                    if !state.reglock {
+                        await work()
+                        state.reglock = true
+                    }
+                }
+                private func work() async {}
+            }
+            """,
+            "Coordinator",
+            "run"
+        )
+        #expect(staleWrites(result, "state.reglock").count == 1)
+        #expect(result?.accesses.contains { $0.member == "state.marked" } == true)
     }
 }

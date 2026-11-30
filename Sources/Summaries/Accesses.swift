@@ -7,13 +7,23 @@ public struct Access: Hashable, Sendable {
 
     /// Its order in the function, from 0.
     public let id: Int
-    /// The stored property of `self` (the first component: a write to `self.state.count` writes `state`).
+    /// The access path from `self`, without `self.`: `state` for `self.state`, `state.count` for a stored struct's
+    /// field. Two accesses are of the same state when one path is the other or a prefix of it (``overlaps(_:)``).
     public let member: String
+
+    /// The stored property of `self` the access is under: the first component of ``member``.
+    public var root: String { member.split(separator: ".", maxSplits: 1).first.map(String.init) ?? member }
+
+    /// Whether the two accesses reach the same state: the same path, or one inside the other.
+    public func overlaps(_ other: Access) -> Bool {
+        member == other.member || member.hasPrefix(other.member + ".") || other.member.hasPrefix(member + ".")
+    }
     public let kind: Kind
     public let line: Int
     public let column: Int
-    /// The section it is in: a function's code from one lock release or `await` to the next. Two accesses in one
-    /// section run without a release or a suspension between them.
+    /// The section it is in: a function's code from one lock release or `await` to the next, along the paths that
+    /// reach it. Sections form a tree (``SectionBoundary/parent``): a branch that always leaves the function returns
+    /// the code after it to the section before it, so a boundary inside that branch is on no path to that code.
     public let section: Int
     /// The regions held at it.
     public let held: Set<Region>
@@ -30,6 +40,24 @@ public struct SectionBoundary: Hashable, Sendable {
     public let line: Int
     /// The section that starts after it.
     public let section: Int
+    /// The section it was reached from.
+    public let parent: Int
+}
+
+extension FunctionAccesses {
+    /// The boundaries on the path from the section of `from` to the section of `to`, nearest the read first; nil when
+    /// no path leads from one to the other (the read is in a branch that left the function).
+    public func boundaries(from read: Access, to write: Access) -> [SectionBoundary]? {
+        let entering = Dictionary(uniqueKeysWithValues: boundaries.map { ($0.section, $0) })
+        var crossed: [SectionBoundary] = []
+        var section = write.section
+        while section != read.section {
+            guard let boundary = entering[section] else { return nil }
+            crossed.append(boundary)
+            section = boundary.parent
+        }
+        return crossed.reversed()
+    }
 }
 
 /// The accesses of one function, with its confinement and the regions its callers hold.
@@ -112,6 +140,8 @@ struct AccessRecording {
     var boundaries: [SectionBoundary] = []
     var opaqueCalls: [OpaqueCall] = []
     var section = 0
+    /// The next section's number: sections are numbered in the order they start.
+    var nextSection = 1
     /// Reads in the conditions of the branches being walked, innermost last.
     var conditions: [Set<Int>] = []
     /// Reads in `guard` conditions, which hold for the rest of their block, one frame per block.
@@ -128,7 +158,8 @@ struct AccessRecording {
     ) -> Int {
         let location = converter.location(for: node.positionAfterSkippingLeadingTrivia)
         let id = accesses.count
-        let current = Set(dependsOn.filter { accesses[$0].section < section })
+        // A read of the write's own section is current; only reads of other sections can be stale.
+        let current = Set(dependsOn.filter { accesses[$0].section != section })
         accesses.append(
             Access(
                 id: id,
@@ -150,14 +181,10 @@ struct AccessRecording {
     }
 
     mutating func boundary(_ kind: SectionBoundary.Kind, at node: some SyntaxProtocol) {
-        section += 1
-        boundaries.append(
-            SectionBoundary(
-                kind: kind,
-                line: converter.location(for: node.positionAfterSkippingLeadingTrivia).line,
-                section: section
-            )
-        )
+        let line = converter.location(for: node.positionAfterSkippingLeadingTrivia).line
+        boundaries.append(SectionBoundary(kind: kind, line: line, section: nextSection, parent: section))
+        section = nextSection
+        nextSection += 1
     }
 
     /// The reads a write executed now depends on through control: enclosing conditions and earlier guards.
