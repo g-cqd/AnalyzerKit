@@ -668,11 +668,11 @@ struct BodyWalker {
                     // as for a catalog `withLock`.
                     if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call, detail: call) }
                 }
-                for (position, argument) in call.arguments.enumerated() {
+                for (position, expression) in Self.allArguments(of: call) {
                     guard let stored = calleeSummary.stores[position] else { continue }
-                    if Self.isSelf(argument.expression) {
-                        storeSelf(rebase(stored, receiver: receiver), at: call)
-                    } else if let parameter = parameterIndex(argument.expression) {
+                    if let viaClosure = selfCaptureKind(expression) {
+                        storeSelf(rebase(stored, receiver: receiver), at: call, viaClosure: viaClosure)
+                    } else if let parameter = parameterIndex(expression) {
                         summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
                     }
                 }
@@ -680,7 +680,9 @@ struct BodyWalker {
             // A method of `self` that stores its `self` stores this one.
             if receiver == "self", !calleeSummary.selfStores.isEmpty, let anchor = anchors.last ?? call.map(Syntax.init)
             {
-                storeSelf(Set(calleeSummary.selfStores.keys), at: anchor)
+                for (storage, info) in calleeSummary.selfStores {
+                    storeSelf([storage], at: anchor, viaClosure: info.viaClosure)
+                }
             }
             // What the callee leaves held, or releases.
             var after = held + rebase(calleeSummary.acquires, receiver: receiver, arguments: arguments).sorted()
@@ -762,8 +764,8 @@ struct BodyWalker {
             case .process: owner = "process"
             default: owner = "result"
             }
-            if Self.isSelf(argument) {
-                storeSelf([.retained(id: retention.id, owner: owner)], at: call)
+            if let viaClosure = selfCaptureKind(argument) {
+                storeSelf([.retained(id: retention.id, owner: owner)], at: call, viaClosure: viaClosure)
             } else if let parameter = parameterIndex(argument) {
                 summary.stores[parameter, default: []].insert(.retained(id: retention.id, owner: owner))
             }
@@ -862,26 +864,10 @@ struct BodyWalker {
 
     /// The closure arguments of a call, by the parameter position they fill (trailing closures last).
     private func closureArguments(of call: FunctionCallExprSyntax) -> [(Int, ExprSyntax)] {
-        var result: [(Int, ExprSyntax)] = []
-        for (position, argument) in call.arguments.enumerated() {
-            if argument.expression.is(ClosureExprSyntax.self)
-                || parameterIndex(argument.expression).map({
-                    resolver.declaration.parameters[$0].isClosure
-                }) == true
-            {
-                result.append((position, argument.expression))
-            }
+        Self.allArguments(of: call).filter { _, expression in
+            expression.is(ClosureExprSyntax.self)
+                || parameterIndex(expression).map({ resolver.declaration.parameters[$0].isClosure }) == true
         }
-        var position = call.arguments.count
-        if let trailing = call.trailingClosure {
-            result.append((position, ExprSyntax(trailing)))
-            position += 1
-        }
-        for additional in call.additionalTrailingClosures {
-            result.append((position, ExprSyntax(additional.closure)))
-            position += 1
-        }
-        return result
     }
 
     private func parameterIndex(_ expression: ExprSyntax) -> Int? {
@@ -1154,36 +1140,98 @@ struct BodyWalker {
         while let wrapped = value.as(TryExprSyntax.self)?.expression ?? value.as(AwaitExprSyntax.self)?.expression {
             value = wrapped
         }
-        if Self.isSelf(value) {
-            storeSelf([.member(path)], at: value)
+        if let viaClosure = selfCaptureKind(value) {
+            storeSelf([.member(path)], at: value, viaClosure: viaClosure)
         } else if let parameter = parameterIndex(value) {
             summary.stores[parameter, default: []].insert(.member(path))
         } else if let call = value.as(FunctionCallExprSyntax.self), let key = resolver.initializer(call),
             callees.insert(key).inserted || true, let initializer = summaries[key]
         {
             // `self.child = Child(owner: self)`: what the initializer stores in its `self` is stored in `self.child`.
-            for (position, argument) in call.arguments.enumerated() {
+            for (position, expression) in Self.allArguments(of: call) {
                 guard let stored = initializer.stores[position] else { continue }
                 let seen = rebase(stored, receiver: path)
-                if Self.isSelf(argument.expression) {
-                    storeSelf(seen, at: value)
-                } else if let parameter = parameterIndex(argument.expression) {
+                if let viaClosure = selfCaptureKind(expression) {
+                    storeSelf(seen, at: value, viaClosure: viaClosure)
+                } else if let parameter = parameterIndex(expression) {
                     summary.stores[parameter, default: []].formUnion(seen)
                 }
             }
         }
     }
 
-    /// `self`, as a value.
-    static func isSelf(_ expression: ExprSyntax) -> Bool {
-        expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "self"
+    /// Every argument of `call` in parameter order, trailing closures included.
+    static func allArguments(of call: FunctionCallExprSyntax) -> [(Int, ExprSyntax)] {
+        var result = call.arguments.enumerated().map { ($0.offset, $0.element.expression) }
+        var position = result.count
+        if let trailing = call.trailingClosure {
+            result.append((position, ExprSyntax(trailing)))
+            position += 1
+        }
+        for additional in call.additionalTrailingClosures {
+            result.append((position, ExprSyntax(additional.closure)))
+            position += 1
+        }
+        return result
+    }
+
+    /// Whether `expression` evaluates to a value that keeps `self` strongly: `self` itself, a closure that captures
+    /// `self` strongly, or a retaining primitive call whose result keeps such a value (`UIAction { _ in self.f() }`).
+    /// Nil when `expression` does not keep `self` strongly; otherwise whether it keeps it through a closure (`true`)
+    /// or as `self` directly (`false`).
+    private func selfCaptureKind(_ expression: ExprSyntax) -> Bool? {
+        var expression = expression
+        while let wrapped = expression.as(TryExprSyntax.self)?.expression
+            ?? expression.as(AwaitExprSyntax.self)?.expression
+        {
+            expression = wrapped
+        }
+        if expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "self" { return false }
+        if let closure = expression.as(ClosureExprSyntax.self) {
+            return Self.capturesSelfStrongly(closure) ? true : nil
+        }
+        if let call = expression.as(FunctionCallExprSyntax.self),
+            let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
+            name.first?.isUppercase == true
+        {
+            for retention in Catalog.retentions
+            where retention.owner == .result && retention.call.name == "init" && retention.call.type == name {
+                if let retained = argument(retention.retained, of: call), let via = selfCaptureKind(retained) {
+                    return via
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Whether `closure` captures its enclosing `self` strongly: no `[weak self]` or `[unowned self]`, and either an
+    /// explicit strong capture (`[self]`, `[me = self]`) or `self` referenced in its body (not shadowed by a nested
+    /// weak capture).
+    static func capturesSelfStrongly(_ closure: ClosureExprSyntax) -> Bool {
+        if let items = closure.signature?.capture?.items {
+            for item in items {
+                let specifier = item.specifier?.specifier.text
+                let isWeak = specifier == "weak" || specifier == "unowned"
+                if let initializer = item.initializer {
+                    if initializer.value.as(DeclReferenceExprSyntax.self)?.baseName.text == "self" {
+                        return !isWeak
+                    }
+                } else if item.name.text == "self" {
+                    return !isWeak
+                }
+            }
+        }
+        let finder = SelfReferenceFinder(viewMode: .sourceAccurate)
+        finder.walk(closure.statements)
+        return finder.found
     }
 
     /// `self` kept where `storages` say, from the statement `node` is in: the first offset of each is kept.
-    private mutating func storeSelf(_ storages: Set<Storage>, at node: some SyntaxProtocol) {
+    private mutating func storeSelf(_ storages: Set<Storage>, at node: some SyntaxProtocol, viaClosure: Bool) {
         let offset = (anchors.first ?? Syntax(node)).positionAfterSkippingLeadingTrivia.utf8Offset
         for storage in storages where storage != .member("self") {
-            summary.selfStores[storage] = min(summary.selfStores[storage] ?? offset, offset)
+            if let existing = summary.selfStores[storage], existing.offset <= offset { continue }
+            summary.selfStores[storage] = FunctionSummary.SelfStore(offset: offset, viaClosure: viaClosure)
         }
     }
 
@@ -1251,5 +1299,43 @@ struct BodyWalker {
 
     private func intersect(_ lhs: [Region], _ rhs: [Region]) -> [Region] {
         lhs.filter { rhs.contains($0) }
+    }
+}
+
+/// Whether a closure body mentions `self`, outside any nested closure that binds `self` weakly in its capture list,
+/// and outside a metatype (`Self.self`, `T.self`).
+private final class SelfReferenceFinder: SyntaxVisitor {
+    var found = false
+
+    override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
+        guard !found else { return .skipChildren }
+        if node.baseName.tokenKind == .keyword(.self) {
+            // `Decoder.OutboundIn.self` is a metatype (`MemberAccessExprSyntax` whose `declName` is `self`), not `self`.
+            if node.parent?.is(MemberAccessExprSyntax.self) == true,
+                node.parent?.as(MemberAccessExprSyntax.self)?.declName.baseName.text == "self"
+            {
+                return .skipChildren
+            }
+            found = true
+        }
+        return .skipChildren
+    }
+
+    override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+        guard !found else { return .skipChildren }
+        if node.declName.baseName.tokenKind == .keyword(.self) {
+            // `T.self`: walk only the base (`T`), not the `.self` metatype suffix.
+            if let base = node.base { walk(base) }
+            return .skipChildren
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+        guard !found else { return .skipChildren }
+        // A nested closure's capture list is evaluated in this closure: `[weak self]` here still needs `self` alive
+        // when the outer closure runs, so the outer closure captures `self` strongly.
+        if let capture = node.signature?.capture { walk(capture) }
+        return .skipChildren
     }
 }

@@ -14,6 +14,10 @@ public struct SelfStoreCycle: Hashable, Sendable, Comparable {
     public let keptAs: String?
     /// The retaining primitive (``Retention`` id) when one keeps `self`, owned at the end of `hops`.
     public let retention: String?
+    /// Whether `self` is kept through a closure (`true`, e.g. `onTap = { self.f() }`) or directly (`false`).
+    public let viaClosure: Bool
+    /// Whether the declaring type clears one of the cycle's properties to `nil` in a method (teardown).
+    public let cleared: Bool
     /// The UTF-8 offset, in the method's file, of the first statement that stores `self` this way.
     public let offset: Int
 
@@ -31,12 +35,12 @@ public enum SelfStoreCycles {
     {
         var cycles: [SelfStoreCycle] = []
         var inconclusive = 0
-        for key in program.functionKeys {
+        for key in summaries.summaries.keys.sorted() {
             guard let type = key.type, program.referenceTypes.contains(type),
                 let declaration = program.functions[key], !declaration.isStatic,
                 let summary = summaries[key], !summary.selfStores.isEmpty
             else { continue }
-            for (storage, offset) in summary.selfStores.sorted(by: { $0.key < $1.key }) {
+            for (storage, info) in summary.selfStores.sorted(by: { $0.key < $1.key }) {
                 let path: String
                 let retention: String?
                 switch storage {
@@ -58,7 +62,9 @@ public enum SelfStoreCycles {
                             declaringTypes: declaring,
                             keptAs: retention == nil ? keptAs : nil,
                             retention: retention,
-                            offset: offset
+                            viaClosure: info.viaClosure,
+                            cleared: Self.isCleared(hops, declaring: declaring, owner: type, in: program),
+                            offset: info.offset
                         )
                     )
                 case .weak:
@@ -69,6 +75,13 @@ public enum SelfStoreCycles {
             }
         }
         return (cycles.sorted(), inconclusive)
+    }
+
+    /// Whether any hop of the cycle is set to `nil` by its declaring type, or through `owner` (`self.parser.delegate = nil`).
+    private static func isCleared(_ hops: [String], declaring: [String], owner: String, in program: Program) -> Bool {
+        for (hop, host) in zip(hops, declaring) where program.clearsProperty(hop, of: host) { return true }
+        if hops.count >= 2, program.clearsProperty(hops[0] + "." + hops[1], of: owner) { return true }
+        return false
     }
 
     private enum Link {

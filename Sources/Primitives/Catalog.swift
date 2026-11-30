@@ -3,7 +3,7 @@
 /// reports, so a result always says which catalog decided it.
 public enum Catalog {
     /// Bumped with every change to an entry.
-    public static let version = 3
+    public static let version = 4
 
     // MARK: - Lifetimes
 
@@ -193,11 +193,7 @@ public enum Catalog {
         ),
         Retention(
             "action-handler",
-            call: Symbol(
-                "UIAction",
-                "init",
-                labels: ["title", "image", "identifier", "discoverabilityTitle", "attributes", "state", "handler"]
-            ),
+            call: Symbol("UIAction", "init"),
             retained: .labeled("handler"),
             owner: .result,
             citation:
@@ -598,6 +594,10 @@ public enum Catalog {
             "DispatchSourceUserDataAdd", "DispatchSourceUserDataOr", "DispatchSourceUserDataReplace",
         ],
         "Actor": ["MainActor"],
+        "UIControl": [
+            "UIButton", "UISwitch", "UISlider", "UISegmentedControl", "UITextField", "UIStepper", "UIDatePicker",
+            "UIPageControl", "UIRefreshControl", "UIColorWell",
+        ],
     ]
 
     /// Whether a value of `type` can be the receiver of a member of `owner` (the same type, or a conformance above).

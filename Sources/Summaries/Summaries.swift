@@ -71,10 +71,20 @@ public struct FunctionSummary: Hashable, Sendable {
     public var callsClosureFirst: Set<Int> = []
     /// For each parameter, where its value is stored or retained.
     public var stores: [Int: Set<Storage>] = [:]
-    /// Where it stores its own `self`, directly (`child.owner = self`), through a call that stores the argument
-    /// (`child.attach(self)`), or through an initializer whose value it stores (`self.child = Child(owner: self)`):
-    /// each with the UTF-8 offset of the first statement that does, in its file's active source.
-    public var selfStores: [Storage: Int] = [:]
+    /// Where it stores its own `self` (directly, as a closure capturing `self`, through a call that stores the
+    /// argument, or through an initializer whose value it stores): each with how it is kept (direct or via a closure)
+    /// and the UTF-8 offset of the first statement that does, in its file's active source.
+    public var selfStores: [Storage: SelfStore] = [:]
+
+    public struct SelfStore: Hashable, Sendable {
+        public let offset: Int
+        public let viaClosure: Bool
+
+        public init(offset: Int, viaClosure: Bool) {
+            self.offset = offset
+            self.viaClosure = viaClosure
+        }
+    }
     /// Where the function's body is confined, by an assertion before anything else it does, or by one in a function
     /// it calls that way (`assertInEventLoop` → `preconditionInEventLoop` → `precondition(inEventLoop)`).
     public var confinement: Set<Domain> = []
@@ -114,13 +124,16 @@ public struct Summaries: Sendable {
     /// For each round, how many functions it walked and how many files it parsed: what the fixpoint cost.
     public let roundSizes: [(functions: Int, files: Int)]
 
-    public init(_ corpus: Program) {
+    /// - Parameter demand: when given, only these functions and the callees their walks reach are summarized (a rule
+    ///   that needs few of them pays for those); every other function has no summary.
+    public init(_ corpus: Program, demand: [FunctionKey]? = nil) {
         var current: [FunctionKey: FunctionSummary] = [:]
         var dependents: [FunctionKey: Set<FunctionKey>] = [:]
         // Every function in the first round; afterwards only those calling one whose summary changed. Each round is
         // computed from the previous round's summaries only, so the order within a round does not matter: it walks one
         // file at a time, parsed again and released.
-        var pending = corpus.functionKeys
+        var pending = demand.map { Array(Set($0).intersection(corpus.functions.keys)).sorted() } ?? corpus.functionKeys
+        var walkedEver = Set(pending)
         var changed: Set<FunctionKey> = []
         var round = 0
         var sizes: [(functions: Int, files: Int)] = []
@@ -162,6 +175,13 @@ public struct Summaries: Sendable {
             current = next
             var affected: Set<FunctionKey> = []
             for key in changed { affected.formUnion(dependents[key] ?? []) }
+            if demand != nil {
+                // Callees reached for the first time are summarized next round; their callers then walk again.
+                for callee in dependents.keys where !walkedEver.contains(callee) && corpus.functions[callee] != nil {
+                    affected.insert(callee)
+                    walkedEver.insert(callee)
+                }
+            }
             pending = affected.sorted()
         }
         summaries = current

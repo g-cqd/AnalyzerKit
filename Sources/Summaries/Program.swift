@@ -61,6 +61,8 @@ struct FunctionDeclaration {
     /// An initializer: summarized (what it stores of its parameters), but no method of its type's rules, since its
     /// object is not shared before it returns.
     var isInitializer = false
+    /// Whether its body uses `self` as a value (an argument, an assigned value): where a store of `self` can begin.
+    var passesSelf = false
     /// Where its body is: the UTF-8 offset of its declaration (a function) or binding (a getter) in the file's active
     /// source; nil without a body. Bodies are parsed again when walked (``Program/parse(_:)``), so no syntax tree
     /// outlives the walk of its file.
@@ -75,6 +77,10 @@ struct Member {
     var isWeak = false
     /// `static` or `class`: a property of the type, not of each value.
     var isStatic = false
+    /// `override`: observers on the superclass's property, whose storage and strength are the superclass's.
+    var isOverride = false
+    /// `@NSManaged` (Core Data) or a `@Model` property without `@Transient` (SwiftData): managed storage, not ARC.
+    var isManaged = false
     /// Whether the property is initialized with a serial dispatch queue (``SerialQueue``): nil when it is not a queue
     /// or the source does not show which kind.
     let isSerialQueue: Bool?
@@ -102,6 +108,11 @@ public struct Program {
     var attributesByType: [String: [String]] = [:]
     /// The classes and actors the sources declare.
     public private(set) var referenceTypes: Set<String> = []
+    /// The protocols the sources declare: their property requirements are not storage, so a store through one does not
+    /// prove a strong property on the conforming class.
+    public private(set) var protocols: Set<String> = []
+    /// Stored properties a type clears (assigns `nil` to) in one of its own methods.
+    var clearedMembers: [String: Set<String>] = [:]
     /// Boolean requirements of protocols that test whether the caller runs on the conforming value's own executor
     /// (`EventLoop.inEventLoop`). Declared by the project (``Program/init(sources:conditions:executorTests:)``), never
     /// inferred from a name: a conformance may implement the requirement any way, and only the protocol's contract says
@@ -117,7 +128,9 @@ public struct Program {
         executorTests: [ExecutorTest] = []
     ) {
         self.executorTests = executorTests
-        for (path, source) in sources.sorted(by: { $0.path < $1.path }) {
+        // Files are parsed on every core, then merged in their paths' order: the result does not depend on scheduling.
+        let sorted = sources.sorted(by: { $0.path < $1.path })
+        let collected = concurrentMap(sorted) { path, source -> (DeclarationCollector, String) in
             let collector = DeclarationCollector(path: path)
             let bytes = Array(source.utf8)
             let tree = Parser.parse(source: source)
@@ -128,7 +141,11 @@ public struct Program {
                 walked = tree
             }
             collector.walk(walked)
-            activeSources[path] = walked.description
+            return (collector, walked.description)
+        }
+        for (index, (collector, active)) in collected.enumerated() {
+            let path = sorted[index].path
+            activeSources[path] = active
             types.formUnion(collector.types)
             for (type, list) in collector.members {
                 members[type, default: [:]].merge(list) { first, _ in first }
@@ -137,6 +154,8 @@ public struct Program {
             for (type, list) in collector.attributes { attributesByType[type, default: []] += list }
             for type in collector.actors { isolation[type] = "actor" }
             referenceTypes.formUnion(collector.referenceTypes)
+            protocols.formUnion(collector.protocols)
+            for (type, names) in collector.clearedMembers { clearedMembers[type, default: []].formUnion(names) }
 
             globalActors.formUnion(collector.globalActors)
             references.merge(collector.references, uniquingKeysWith: +)
@@ -172,6 +191,11 @@ public struct Program {
         return grouped.keys.sorted().map { ($0, grouped[$0]!.sorted()) }
     }
 
+    /// The functions whose bodies use `self` as a value, sorted: where a store of `self` can begin.
+    public var functionsPassingSelf: [FunctionKey] {
+        functions.filter { $0.value.passesSelf }.map(\.key).sorted()
+    }
+
     /// The instance methods of `type` the sources give a body, sorted: what a rule over a type's methods walks.
     public func methods(of type: String) -> [FunctionKey] {
         functions.keys.filter { key in
@@ -183,10 +207,18 @@ public struct Program {
     }
 
     /// A stored instance property of `type` or of a supertype the sources declare: its type (resolved, nil when the
-    /// source does not state it) and whether it is `weak` or `unowned`. Nil for none, or a `static` one.
+    /// source does not state it) and whether it is `weak` or `unowned`. Nil for none, a `static` one, or an
+    /// `override`, whose storage is the superclass's (UIKit's `weak var delegate`, observed).
     public func storedProperty(_ name: String, of type: String) -> (type: String?, isWeak: Bool)? {
-        guard let found = member(name, of: type), !found.isStatic else { return nil }
+        guard !protocols.contains(type), let found = member(name, of: type), !found.isStatic, !found.isOverride,
+            !found.isManaged
+        else { return nil }
         return (found.type, found.isWeak)
+    }
+
+    /// Whether any method of `type` clears `property` (sets it to `nil`), or releases it: breaks a cycle at teardown.
+    public func clearsProperty(_ name: String, of type: String) -> Bool {
+        clearedMembers[type]?.contains(name) == true
     }
 
     /// The file of a function and the line of a UTF-8 offset in its active source.
@@ -223,6 +255,8 @@ public struct Program {
                     type: member.type.map { resolve($0, in: type) },
                     isWeak: member.isWeak,
                     isStatic: member.isStatic,
+                    isOverride: member.isOverride,
+                    isManaged: member.isManaged,
                     isSerialQueue: member.isSerialQueue
                 )
             }
@@ -315,6 +349,10 @@ private final class DeclarationCollector: SyntaxVisitor {
     var globalActors: Set<String> = []
     /// Classes and actors: values held by reference.
     var referenceTypes: Set<String> = []
+    /// Protocols the file declares.
+    var protocols: Set<String> = []
+    /// Members a type assigns `nil` to somewhere in its methods (lifecycle teardown).
+    var clearedMembers: [String: Set<String>] = [:]
 
     private var stack: [String] = []
 
@@ -337,11 +375,13 @@ private final class DeclarationCollector: SyntaxVisitor {
         inherits: InheritanceClauseSyntax?,
         attributes: AttributeListSyntax,
         isActor: Bool = false,
-        isReference: Bool = false
+        isReference: Bool = false,
+        isProtocol: Bool = false
     ) -> SyntaxVisitorContinueKind {
         enter(name, inherits: inherits)
         if isActor, let type = stack.last { actors.insert(type) }
         if isActor || isReference, let type = stack.last { referenceTypes.insert(type) }
+        if isProtocol, let type = stack.last { protocols.insert(type) }
         recordAttributes(attributes)
         return .visitChildren
     }
@@ -359,9 +399,9 @@ private final class DeclarationCollector: SyntaxVisitor {
     }
     override func visitPost(_ node: StructDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
-        // Requirements are members of the protocol, without bodies: never free functions.
-        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes, isProtocol: true)
     }
+
     override func visitPost(_ node: ProtocolDeclSyntax) { stack.removeLast() }
     override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
         declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
@@ -402,6 +442,8 @@ private final class DeclarationCollector: SyntaxVisitor {
                 functions.append(declaration)
                 continue
             }
+            // A property with a `{ get set }` requirement in a protocol has no storage.
+            if binding.accessorBlock != nil, protocols.contains(type) { continue }
             let annotated = binding.typeAnnotation.flatMap { TypeName.normalize($0.type.trimmedDescription) }
             let initializer = binding.initializer?.value
             let inferred = initializer.flatMap(Self.constructedType)
@@ -410,10 +452,22 @@ private final class DeclarationCollector: SyntaxVisitor {
                 type: memberType,
                 isWeak: Self.has(node.modifiers, "weak", "unowned"),
                 isStatic: Self.has(node.modifiers, "static", "class"),
+                isOverride: Self.has(node.modifiers, "override"),
+                isManaged: Self.hasAttribute(node.attributes, "NSManaged")
+                    || (attributes[type]?.contains("Model") == true
+                        && !Self.hasAttribute(node.attributes, "Transient")),
                 isSerialQueue: memberType == "DispatchQueue" ? initializer.flatMap(Self.isSerialQueue) : nil
             )
         }
         return .skipChildren
+    }
+
+    /// Whether `attributes` names `target`.
+    static func hasAttribute(_ attributes: AttributeListSyntax, _ target: String) -> Bool {
+        attributes.contains { element in
+            guard case .attribute(let attribute) = element else { return false }
+            return attribute.attributeName.trimmedDescription == target
+        }
     }
 
     /// Whether `modifiers` has one of `names`.
@@ -457,9 +511,13 @@ private final class DeclarationCollector: SyntaxVisitor {
             path: path
         )
         declaration.isInitializer = isInitializer
-        functions.append(declaration)
         // The body's references count; nested functions in it are locals, not members.
-        if let body { countReferences(in: body) }
+        if let body {
+            let (passes, cleared) = countReferences(in: body)
+            declaration.passesSelf = passes
+            if let owner = stack.last, !cleared.isEmpty { clearedMembers[owner, default: []].formUnion(cleared) }
+        }
+        functions.append(declaration)
         return .skipChildren
     }
 
@@ -468,10 +526,13 @@ private final class DeclarationCollector: SyntaxVisitor {
         return .skipChildren
     }
 
-    private func countReferences(in node: some SyntaxProtocol) {
+    /// Counts the references in `node`; whether it uses `self` as a value, and which members it sets to `nil`.
+    @discardableResult
+    private func countReferences(in node: some SyntaxProtocol) -> (passesSelf: Bool, cleared: Set<String>) {
         let counter = ReferenceCounter(viewMode: .sourceAccurate)
         counter.walk(node)
         references.merge(counter.references, uniquingKeysWith: +)
+        return (counter.passesSelf, counter.cleared)
     }
 
     /// A type's attributes (`@MainActor`), and a `@globalActor` declaration.
@@ -546,8 +607,57 @@ private final class DeclarationCollector: SyntaxVisitor {
 /// Counts the identifiers an expression references.
 private final class ReferenceCounter: SyntaxVisitor {
     var references: [String: Int] = [:]
+    /// Whether `self` is used as a value (passed, assigned, or mentioned inside a closure): where a store of `self`
+    /// or of a closure capturing it can begin.
+    var passesSelf = false
+    var cleared: Set<String> = []
+    private var closureDepth = 0
+
+    override func visit(_ node: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
+        let elements = Array(node.elements)
+        if elements.count == 3, elements[1].is(AssignmentExprSyntax.self), elements[2].is(NilLiteralExprSyntax.self) {
+            if let name = elements[0].as(DeclReferenceExprSyntax.self)?.baseName.text {
+                cleared.insert(name)
+            } else if let access = elements[0].as(MemberAccessExprSyntax.self),
+                access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "self"
+            {
+                cleared.insert(access.declName.baseName.text)
+            } else if let access = elements[0].as(MemberAccessExprSyntax.self),
+                let inner = access.base?.as(MemberAccessExprSyntax.self),
+                inner.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "self"
+            {
+                cleared.insert(inner.declName.baseName.text + "." + access.declName.baseName.text)
+            } else if let access = elements[0].as(MemberAccessExprSyntax.self),
+                let base = access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text
+            {
+                cleared.insert(base + "." + access.declName.baseName.text)
+            }
+        }
+        return .visitChildren
+    }
+
+    override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
+        closureDepth += 1
+        return .visitChildren
+    }
+
+    override func visitPost(_ node: ClosureExprSyntax) { closureDepth -= 1 }
+
     override func visit(_ node: DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
         references[node.baseName.text, default: 0] += 1
+        if node.baseName.tokenKind == .keyword(.self), !passesSelf {
+            if closureDepth > 0 {
+                passesSelf = true
+            } else if node.parent?.is(LabeledExprSyntax.self) == true {
+                passesSelf = true
+            } else if let list = node.parent?.as(ExprListSyntax.self),
+                let index = list.firstIndex(where: {
+                    $0.id == node.id
+                }), index != list.startIndex, list[list.index(before: index)].is(AssignmentExprSyntax.self)
+            {
+                passesSelf = true
+            }
+        }
         return .skipChildren
     }
 }
