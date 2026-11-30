@@ -404,4 +404,32 @@ import Testing
         let (_, plain) = summaries([source])
         #expect(plain[key("Selector", "whenReady", [])]?.confinement == [])
     }
+
+    @Test func `a project's own withLock on NSLock is summarized from its body`() {
+        // swift-package-manager's Basics/NSLock+Extensions.swift, with an unrelated `lock()` elsewhere in the sources.
+        let (_, result) = summaries([
+            """
+            extension NSLock {
+                @discardableResult public func withLock<T>(_ body: () throws -> T) rethrows -> T {
+                    lock()
+                    defer { unlock() }
+                    return try body()
+                }
+            }
+            final class FileLock { func lock() {} }
+            final class Container {
+                private var lock = NSLock()
+                func run(_ body: () -> Void) { self.lock.withLock { body() } }
+            }
+            """
+        ])
+        #expect(
+            result[key("NSLock", "withLock", ["_"])]?.calledClosures[0] == [Region(path: "self", primitive: "nslock")]
+        )
+        #expect(
+            result[key("Container", "run", ["_"])]?.calledClosures[0] == [
+                Region(path: "self.lock", primitive: "nslock")
+            ]
+        )
+    }
 }

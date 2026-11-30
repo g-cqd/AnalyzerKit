@@ -220,6 +220,10 @@ struct Resolver {
             if let key = uniqueFunction(type: type, name: name, labels: labels) {
                 return .function(key, receiver: "self")
             }
+            // A member of the type's catalog entry, called on `self` implicitly (`lock()` in `extension NSLock`).
+            if let symbol = primitive(type: type, name: name, labels: labels, isStatic: false) {
+                return .primitive(symbol, receiver: "self")
+            }
         }
         if let key = uniqueFunction(type: nil, name: name, labels: labels) { return .function(key, receiver: nil) }
         // `T(…)` for a type the sources or the catalog do not declare an initializer body for: a value constructed.
