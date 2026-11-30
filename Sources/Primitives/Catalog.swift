@@ -3,7 +3,7 @@
 /// reports, so a result always says which catalog decided it.
 public enum Catalog {
     /// Bumped with every change to an entry.
-    public static let version = 2
+    public static let version = 3
 
     // MARK: - Lifetimes
 
@@ -45,7 +45,8 @@ public enum Catalog {
             "file-descriptor",
             acquire: [
                 .function("open"), .function("openat"), .function("socket"), .function("accept"), .function("dup"),
-                .function("creat"), Symbol("FileDescriptor", "open", isStatic: true),
+                .function("dup2"), .function("creat"), .function("mkstemp"), .function("shm_open"),
+                Symbol("FileDescriptor", "open", isStatic: true),
             ],
             held: .result,
             release: [.function("close"), Symbol("FileDescriptor", "close", labels: [])],
@@ -102,6 +103,26 @@ public enum Catalog {
             released: .argument(0),
             citation:
                 "https://developer.apple.com/documentation/uikit/uiapplication/beginbackgroundtask(expirationhandler:)"
+        ),
+        // Changes take effect at the outermost commit: a configuration never committed leaves the session in it, and the
+        // next `beginConfiguration()` nests inside.
+        Lifetime(
+            "capture-session-configuration",
+            acquire: [Symbol("AVCaptureSession", "beginConfiguration", labels: [])],
+            held: .receiver,
+            release: [Symbol("AVCaptureSession", "commitConfiguration", labels: [])],
+            released: .receiver,
+            citation: "https://developer.apple.com/documentation/avfoundation/avcapturesession/beginconfiguration()"
+        ),
+        // "You must call unlockForConfiguration() when you are done", once the lock was obtained.
+        Lifetime(
+            "capture-device-configuration-lock",
+            acquire: [Symbol("AVCaptureDevice", "lockForConfiguration", labels: [])],
+            held: .receiver,
+            release: [Symbol("AVCaptureDevice", "unlockForConfiguration", labels: [])],
+            released: .receiver,
+            consequence: .deadlock,
+            citation: "https://developer.apple.com/documentation/avfoundation/avcapturedevice/lockforconfiguration()"
         ),
         Lifetime(
             "pixel-buffer-base-address",
