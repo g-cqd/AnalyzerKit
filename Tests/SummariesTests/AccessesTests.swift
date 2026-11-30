@@ -287,4 +287,30 @@ import Testing
         // Two reads of self.state (in withLock and in the condition's local), none inside the closure with `state in`.
         #expect(result?.accesses.filter { $0.member == "state" && $0.kind == .read }.count == 1)
     }
+
+    @Test func `a lock that carries its value hands it to the closure, and two acquisitions leave a gap`() {
+        // WordPress's EditorDependencyManager: check under one withLock, write under another.
+        let result = accesses(
+            """
+            final class Manager {
+                struct State { var tasks: [Int: Int] = [:] }
+                private let state = OSAllocatedUnfairLock(initialState: State())
+                func prefetch(_ key: Int) {
+                    let shouldStart = state.withLock { state -> Bool in
+                        if state.tasks[key] != nil { return false }
+                        return true
+                    }
+                    guard shouldStart else { return }
+                    state.withLock { state in
+                        state.tasks[key] = 1
+                    }
+                }
+            }
+            """,
+            "Manager",
+            "prefetch",
+            ["_"]
+        )
+        #expect(staleWrites(result, "state.tasks").count == 1)
+    }
 }

@@ -160,6 +160,9 @@ public struct Exclusion: Hashable, Sendable {
     public let lock: Subject
     /// Whether a thread that holds it may acquire it again (`NSRecursiveLock`).
     public let reentrant: Bool
+    /// Whether its scoped calls give the closure the value the lock protects (`Mutex.withLock { (state: inout State)
+    /// in … }`): the closure's first parameter is then the lock's storage, not a value of its own.
+    public let passesValue: Bool
     public let citation: String
 
     public init(
@@ -170,6 +173,7 @@ public struct Exclusion: Hashable, Sendable {
         scoped: [Symbol] = [],
         lock: Subject,
         reentrant: Bool = false,
+        passesValue: Bool = false,
         citation: String
     ) {
         self.id = id
@@ -179,6 +183,7 @@ public struct Exclusion: Hashable, Sendable {
         self.scoped = scoped
         self.lock = lock
         self.reentrant = reentrant
+        self.passesValue = passesValue
         self.citation = citation
     }
 }

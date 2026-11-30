@@ -3,7 +3,7 @@
 /// reports, so a result always says which catalog decided it.
 public enum Catalog {
     /// Bumped with every change to an entry.
-    public static let version = 1
+    public static let version = 2
 
     // MARK: - Lifetimes
 
@@ -321,6 +321,7 @@ public enum Catalog {
                 Symbol("OSAllocatedUnfairLock", "withLockUnchecked", labels: ["_"]),
             ],
             lock: .receiver,
+            passesValue: true,
             citation: "https://developer.apple.com/documentation/os/osallocatedunfairlock"
         ),
         Exclusion(
@@ -330,6 +331,7 @@ public enum Catalog {
                 Symbol("Mutex", "withLock", labels: ["_"]), Symbol("Mutex", "withLockIfAvailable", labels: ["_"]),
             ],
             lock: .receiver,
+            passesValue: true,
             citation: "https://developer.apple.com/documentation/synchronization/mutex"
         ),
         pairedFunctions(

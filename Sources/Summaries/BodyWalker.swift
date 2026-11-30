@@ -687,7 +687,11 @@ struct BodyWalker {
             if exclusion.release.contains(symbol) { return release(region, from: held) }
             if exclusion.scoped.contains(symbol) {
                 var after = held
-                for (_, argument) in closures { after = walkArgument(argument, held: held + [region]) }
+                // A lock that carries its value hands it to the closure: its first parameter is the lock's storage.
+                let storage = exclusion.passesValue ? lockPath : nil
+                for (_, argument) in closures {
+                    after = walkArgument(argument, held: held + [region], firstParameterPath: storage)
+                }
                 return release(region, from: after)
             }
         }
