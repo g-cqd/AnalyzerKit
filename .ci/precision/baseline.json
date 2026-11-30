@@ -1,6 +1,8 @@
 {
   "target": 0.9,
   "floors": {
+    "arcleak-obligations:cut-then-decode": 0.6666,
+    "arcleak-obligations:replace-not-durable": 1.0,
     "arcleak:combine-assign-self-cycle": 1.0,
     "arcleak:combine-sink-self-cycle": 1.0,
     "arcleak:continuation-overwrite": 1.0,
@@ -10,7 +12,10 @@
     "arcleak:notification-observer-leak": 1.0,
     "arcleak:stored-closure-strong-self": 1.0,
     "arcleak:task-nonterminating-self": 1.0,
+    "arcleak:timer-retains-self": 1.0,
     "arcleak:unstored-lifetime-token": 1.0,
-    "arcleak:urlsession-delegate-leak": 1.0
+    "arcleak:urlsession-delegate-leak": 1.0,
+    "fcheck:lock-gap": 1.0,
+    "fcheck:reentrancy": 1.0
   }
 }

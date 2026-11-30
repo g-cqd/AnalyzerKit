@@ -120,6 +120,150 @@
       "line": 516,
       "verdict": "tp",
       "note": "block observer captures self strongly and token is discarded with _ ="
+    },
+    {
+      "tool": "fcheck",
+      "rule": "reentrancy",
+      "project": "Signal-iOS",
+      "path": "Signal/DeviceTransfer/IncomingDeviceTransferTask.swift",
+      "line": 187,
+      "verdict": "tp",
+      "note": "checks transferInProgress, awaits db.awaitableWrite, then sets transferInProgress = false"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "reentrancy",
+      "project": "WordPress-iOS",
+      "path": "Modules/Sources/JetpackStats/Services/StatsService.swift",
+      "line": 77,
+      "verdict": "tp",
+      "note": "checks siteStatsCache, awaits fetchSiteStats, then writes siteStatsCache"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "reentrancy",
+      "project": "firefox-ios",
+      "path": "SampleBrowser/SampleBrowser/Engine/EngineProviderManager.swift",
+      "line": 21,
+      "verdict": "tp",
+      "note": "checks engineProvider == nil, awaits EngineProvider(), then sets engineProvider; concurrent callers create two providers"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "reentrancy",
+      "project": "sourcekit-lsp",
+      "path": "Sources/BuildServerIntegration/SwiftToolchainResolver.swift",
+      "line": 54,
+      "verdict": "tp",
+      "note": "checks cache[key], awaits trampoline resolution, then writes cache[key]"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "reentrancy",
+      "project": "supabase-swift",
+      "path": "Examples/SlackClone/ChannelStore.swift",
+      "line": 74,
+      "verdict": "tp",
+      "note": "checks channels.first, awaits network fetch, then appends duplicate channel"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "lock-gap",
+      "project": "swift-package-manager",
+      "path": "Sources/PackageCollections/Storage/SQLitePackageCollectionsStorage.swift",
+      "line": 120,
+      "verdict": "tp",
+      "note": "reads state under withStateLock, releases lock, then writes state = .disconnecting under a second lock"
+    },
+    {
+      "tool": "fcheck",
+      "rule": "lock-gap",
+      "project": "swift-package-manager",
+      "path": "Sources/_InternalTestSupport/InMemoryGitRepository.swift",
+      "line": 199,
+      "verdict": "tp",
+      "note": "checks tagsMap[name] == nil under lock, releases lock, then writes tagsMap[name] under a second lock (TOCTOU)"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "timer-retains-self",
+      "project": "WordPress-iOS",
+      "path": "Modules/Sources/WordPressUI/Views/InfiniteScrollerView.swift",
+      "line": 64,
+      "verdict": "tp",
+      "note": "CADisplayLink(target: self, selector:) retains self without reachable invalidate()"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "continuation-overwrite",
+      "project": "element-x-ios",
+      "path": "ElementX/Sources/Other/ExpiringTaskRunner.swift",
+      "line": 26,
+      "verdict": "tp",
+      "note": "continuation = $0 stored without checking/resuming prior continuation"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "token-stored-in-local",
+      "project": "mastodon-ios",
+      "path": "Mastodon/Diffable/Report/ReportSection.swift",
+      "line": 59,
+      "verdict": "fp",
+      "note": "cell.disposeBag stored on dequeued UITableViewCell returned at line 72 (escapes via return cell)"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "leak-on-exit",
+      "project": "Signal-iOS",
+      "path": "SignalServiceKit/Network/ConnectionLock.swift",
+      "line": 114,
+      "verdict": "fp",
+      "note": "guard result > 0 else throw leaves result == 0 open, or result < 0 invalid; strict POSIX bug only when fd==0"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "leak-on-exit",
+      "project": "swift-foundation",
+      "path": "Sources/FoundationEssentials/FileManager/FileManager+Utilities.swift",
+      "line": 250,
+      "verdict": "fp",
+      "note": "defer closes dir when non-nil else closes fd >= 0; analyzer did not follow mutually exclusive dir/fd branches"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "replace-not-durable",
+      "project": "Signal-iOS",
+      "path": "SignalServiceKit/Storage/Database/DatabaseRecovery.swift",
+      "line": 506,
+      "verdict": "tp",
+      "note": "replaceItemAt without parent directory fsync"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "cut-then-decode",
+      "project": "swift-package-manager",
+      "path": "Sources/Basics/ProgressAnimation/NinjaProgressAnimation.swift",
+      "line": 59,
+      "verdict": "tp",
+      "note": "String(progressText.prefix(width - suffix.utf8.count)) slices UTF-8-counted width on Character view"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "cut-then-decode",
+      "project": "sourcekit-lsp",
+      "path": "Sources/SwiftLanguageService/CodeCompletionSession.swift",
+      "line": 455,
+      "verdict": "fp",
+      "note": "sliced at SwiftSyntax utf8Offset (guaranteed UTF-8 scalar boundary)"
+    },
+    {
+      "tool": "arcleak-obligations",
+      "rule": "cut-then-decode",
+      "project": "swift-foundation",
+      "path": "Sources/FoundationEssentials/JSON/JSON5Scanner.swift",
+      "line": 912,
+      "verdict": "tp",
+      "note": "prefix(2) on arbitrary BufferView<UInt8> decoded as UTF-8 in error path can split multi-byte sequence"
     }
   ]
 }

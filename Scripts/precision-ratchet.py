@@ -40,7 +40,7 @@ for key in sorted(set(counts) | set(floors)):
         status = "  FAIL"
         failed = True
     elif update and decided > 0 and precision > floor:
-        floors[key] = round(precision, 4)
+        floors[key] = int(precision * 10000) / 10000.0
     print(f"{key:<42} {c['tp']:>4} {c['fp']:>4} {c['inconclusive']:>4} {precision*100:>9.1f}% {floor*100:>7.1f}%{status}")
 
 if update:
