@@ -237,4 +237,54 @@ import Testing
         #expect(staleWrites(result, "state.reglock").count == 1)
         #expect(result?.accesses.contains { $0.member == "state.marked" } == true)
     }
+
+    @Test func `each switch case starts where the switch does`() {
+        // swift-package-manager's AsyncProcess.waitUntilExit: one case unlocks early, another holds the lock to its end.
+        let result = accesses(
+            """
+            final class Process {
+                enum State { case idle, done, ready }
+                private let stateLock = NSLock()
+                private var state = State.idle
+                func wait() {
+                    self.stateLock.lock()
+                    switch self.state {
+                    case .done:
+                        self.stateLock.unlock()
+                    case .ready:
+                        defer { self.stateLock.unlock() }
+                        self.state = .done
+                    case .idle:
+                        self.stateLock.unlock()
+                    }
+                }
+            }
+            """,
+            "Process",
+            "wait"
+        )
+        #expect(staleWrites(result, "state").isEmpty)
+        #expect(result?.accesses.first { $0.kind == .write }?.held.isEmpty == false)
+    }
+
+    @Test func `a closure's parameter shadows the member of the same name`() {
+        let result = accesses(
+            """
+            final class Manager {
+                private let lock = NSLock()
+                private var state: [Int: Int] = [:]
+                func run(_ apply: (([Int: Int]) -> Void) -> Void) {
+                    let busy = lock.withLock { state[1] != nil }
+                    apply { state in _ = state[1] }
+                    if !busy { lock.withLock { state[1] = 1 } }
+                }
+            }
+            """,
+            "Manager",
+            "run",
+            ["_"]
+        )
+        // Two reads of self.state (in withLock and in the condition's local), none inside the closure with `state in`.
+        #expect(result?.accesses.filter { $0.member == "state" && $0.kind == .read }.count == 1)
+    }
 }

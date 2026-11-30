@@ -437,10 +437,16 @@ struct BodyWalker {
             recording?.conditions.append(reads)
             defer { recording?.conditions.removeLast() }
             var result: [Region]?
+            // Each case starts where the switch does; what follows continues from a case that does not leave.
+            let entry = recording?.section
+            var continuing = entry
             for case .switchCase(let switchCase) in switchExpression.cases {
+                if let entry { recording?.section = entry }
                 let branch = walk(switchCase.statements, held: after)
                 result = result.map { intersect($0, branch) } ?? branch
+                if !Self.leaves(switchCase.statements) { continuing = recording?.section }
             }
+            if let continuing { recording?.section = continuing }
             return result ?? after
         }
         return evaluate(expression, held: held)
@@ -463,11 +469,28 @@ struct BodyWalker {
         if let sectionBefore, ifExpression.elseBody == nil, Self.exits(ifExpression.body) {
             recording?.section = sectionBefore
         }
+        // The `else` starts where the `if` does; what follows continues from a branch that does not leave.
+        let thenEnd = recording?.section
+        let thenLeaves = Self.leaves(ifExpression.body.statements)
         switch ifExpression.elseBody {
         case .none: return intersect(after, then)
-        case .codeBlock(let block)?: return intersect(then, walk(block.statements, held: after))
-        case .ifExpr(let nested)?: return intersect(then, walkIf(nested, held: after))
+        case .codeBlock(let block)?:
+            if let sectionBefore { recording?.section = sectionBefore }
+            let otherwise = walk(block.statements, held: after)
+            if let thenEnd, !thenLeaves || Self.leaves(block.statements) { recording?.section = thenEnd }
+            return intersect(then, otherwise)
+        case .ifExpr(let nested)?:
+            if let sectionBefore { recording?.section = sectionBefore }
+            let otherwise = walkIf(nested, held: after)
+            if let thenEnd, !thenLeaves { recording?.section = thenEnd }
+            return intersect(then, otherwise)
         }
+    }
+
+    /// Whether statements always leave the function: they end with `return` or `throw`.
+    static func leaves(_ statements: CodeBlockItemListSyntax) -> Bool {
+        guard let last = statements.last?.item else { return false }
+        return last.is(ReturnStmtSyntax.self) || last.is(ThrowStmtSyntax.self)
     }
 
     /// Evaluates an expression: its calls in evaluation order (arguments before the call), and assignments.
@@ -480,6 +503,7 @@ struct BodyWalker {
             for argument in call.arguments { held = evaluate(argument.expression, held: held) }
             let saved = resolver.locals
             defer { resolver.locals = saved }
+            for name in Self.parameterNames(of: closure) { resolver.locals[name] = .some(nil) }
             return walk(closure.statements, held: held)
         }
         if let call = Syntax(node).as(FunctionCallExprSyntax.self) {
@@ -732,7 +756,10 @@ struct BodyWalker {
                 resolver.locals = savedLocals
                 resolver.aliases = savedAliases
             }
+            // The closure's parameters are its locals: `state` in `withLock { state in … }` is not `self.state`.
+            for name in Self.parameterNames(of: closure) { resolver.locals[name] = .some(nil) }
             if let firstParameterPath, let name = Self.firstParameterName(of: closure) {
+                resolver.locals[name] = nil
                 resolver.aliases[name] = firstParameterPath
             }
             return walk(closure.statements, held: held)
@@ -741,6 +768,15 @@ struct BodyWalker {
             record(called: index, held: held)
         }
         return held
+    }
+
+    /// The names a closure's parameters bind.
+    static func parameterNames(of closure: ClosureExprSyntax) -> [String] {
+        switch closure.signature?.parameterClause {
+        case .simpleInput(let list)?: return list.map(\.name.text)
+        case .parameterClause(let clause)?: return clause.parameters.map { ($0.secondName ?? $0.firstName).text }
+        case nil: return []
+        }
     }
 
     /// The name of a closure's first parameter: `{ lockPtr in … }`, `{ (lockPtr) in … }`, `$0`.
