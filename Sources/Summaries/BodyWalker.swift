@@ -89,6 +89,10 @@ struct Resolver {
         {
             return basePath + "." + access.declName.baseName.text
         }
+        // An element is part of the value it is in: `self.cache[a][b]` is in `self.cache`.
+        if let subscriptCall = expression.as(SubscriptCallExprSyntax.self) {
+            return path(of: subscriptCall.calledExpression)
+        }
         return Self.unwrapped(expression).map { path(of: $0) } ?? nil
     }
 
@@ -1027,10 +1031,9 @@ struct BodyWalker {
         value: [ExprSyntax],
         held: [Region]
     ) {
-        guard recording != nil else { return }
-        var target = target
-        if let subscriptCall = target.as(SubscriptCallExprSyntax.self) { target = subscriptCall.calledExpression }
-        guard let path = resolver.path(of: target), let member = Self.member(ofPath: path) else { return }
+        guard recording != nil, let path = resolver.path(of: target), let member = Self.member(ofPath: path) else {
+            return
+        }
         var deps = recording!.controlDependencies
         for element in value { deps.formUnion(localDerivations(in: element)) }
         _ = recording!.record(.write, member: member, at: target, held: held, dependsOn: deps)

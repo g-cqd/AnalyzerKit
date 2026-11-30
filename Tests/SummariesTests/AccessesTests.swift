@@ -353,4 +353,26 @@ import Testing
         let write = result?.accesses.first { $0.kind == .write }
         #expect(write.map { !$0.currentDependencies.isEmpty } == true)
     }
+
+    @Test func `a write through nested subscripts writes the stored property`() {
+        // swift-package-manager's dependenciesCache: checked under one withLock, written under another.
+        let result = accesses(
+            """
+            final class Container {
+                private let lock = NSLock()
+                private var cache: [String: [Int: Int]] = [:]
+                func dependencies(_ id: String, _ filter: Int) -> Int {
+                    if let result = (self.lock.withLock { self.cache[id, default: [:]][filter] }) { return result }
+                    let result = 1
+                    self.lock.withLock { self.cache[id, default: [:]][filter] = result }
+                    return result
+                }
+            }
+            """,
+            "Container",
+            "dependencies",
+            ["_", "_"]
+        )
+        #expect(staleWrites(result, "cache").count == 1)
+    }
 }
