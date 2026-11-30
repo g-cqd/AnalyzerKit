@@ -105,14 +105,12 @@ what they buy in time, memory, or precision, and how to prototype and measure th
      improves dead-code recall on protocol-heavy Swift codebases (TCA, VIPER, MVVM) without needing an index store.
    - Under `--identity index`, `IndexStoreDB` already resolves direct/override edges; RTA still helps for protocol
      requirements whose witnesses are only called through existentials.
-2. **Direction-Optimizing BFS (Beamer 2012)** — already prototyped in `dolly` (`DirectionOptimizingBFS.swift`); worth
-   benchmarking inside `deadwood` on graphs with >100k declarations where high-degree hubs (like `Equatable`, `View`,
-   `Sendable`) cause frontier blowup.
+2. **Direction-Optimizing BFS (Beamer 2012)** — already implemented in `deadwood` (`ParallelBFS.swift`, with atomic
+   bitmap visited tracking and `alpha = 14 / beta = 24` switching).
 3. **Reachability indexes for interactive queries (`swift-search`, IDE / MCP):**
-   - **GRAIL** (Yildirim et al. 2010, *GRAIL: Scalable Reachability Index for Large Graphs*) or **2-hop / Pruned
-     Landmark Labeling** (Akiba et al. 2013) over the condensed SCC DAG.
-   - Answers "can target/symbol $A$ reach $B$?" in $O(1)$–$O(\log V)$ with tiny index size, ideal for repeated queries
-     in `swift-search` and `litmus` impact checks.
+   - **GRAIL** (Yildirim et al. 2010, *GRAIL: Scalable Reachability Index for Large Graphs*) — **implemented** in
+     `analyzerkit/ControlFlow/ReachabilityIndex.swift` (Tarjan SCC condensation + post-order intervals + memoized DFS
+     fallback, verified on random graphs). Ready for `swift-search` and `litmus` impact queries.
 4. **Points-to & Aliasing (Steensgaard 1996 vs Andersen 1994 with Wave Propagation — Pereira & Berlin 2009):**
    - For `arcleak` reference-graph cycles across local variables and containers (`let box = Box(); box.cb = { self.x }`),
      Steensgaard's almost-linear union-find gives cheap intra-file aliasing; field-sensitive Andersen over the compact
@@ -122,21 +120,18 @@ what they buy in time, memory, or precision, and how to prototype and measure th
 
 ## 4. Clone Detection (`dolly`)
 
-### Current implementation
-- Token/AST hashing with Jaccard similarity (`TokenJaccard.swift`), direction-optimizing BFS for cluster merging, and
-  optional Core ML semantic embeddings.
+### Current implementation (already strong)
+- `dolly` already uses **SA-IS / Suffix Array + Kasai LCP** (`SuffixArray.swift`, `LCPArray.swift`,
+  `SuffixArrayCloneDetector.swift`, adaptive `Int32`/`Int` indexing) for Type-1/2 clones, **MinHash + LSH + prefix
+  filtering** (`MinHash.swift`, `PrefixIndex.swift`, `NearCloneDetector.swift`) for Type-3 near-clones,
+  **parallel connected components** (`ParallelConnectedComponents.swift`) for clone clustering, and optional Core ML
+  semantic embeddings.
 
-### Candidate algorithms
-1. **Winnowing / Rolling Rabin–Karp Fingerprinting** (Schleimer, Wilkerson, Aiken 2003, *Winnowing: Local Algorithms
-   for Document Fingerprinting*).
-   - Guarantees catching every match of length $\ge t$ while indexing only $2 / (w + 1)$ of positions, cutting inverted
-     index memory by 4–8× on multi-million-line corpora.
-2. **Suffix Array + Kasai LCP** (Manber & Myers 1993; Kasai et al. 2001; Kamiya et al. 2002 CCFinder).
-   - Finds *all* maximal exact/parameterized token clones (Type-1 & Type-2) in $O(N \log N)$ time and $8N$ bytes of
-     memory with zero hash collisions and naturally deterministic output order.
-3. **MinHash / Odd-Sketch LSH** (Broder 1997; Mitzenmacher et al. 2014) for Type-3 near-clones.
-   - Replaces quadratic pairwise Jaccard verification within large buckets with sub-linear candidate generation while
-     verifying exact Jaccard on candidates so precision stays identical.
+### Candidate refinements
+1. **Winnowing / Rolling Rabin–Karp Fingerprinting** (Schleimer, Wilkerson, Aiken 2003) as an optional low-memory
+   pre-filter on >5 M LOC corpora when `SuffixArray` RAM exceeds budget.
+2. **Odd-Sketch / b-bit MinHash** (Mitzenmacher et al. 2014) to halve signature footprint in `MinHash.swift` without
+   changing exact verification.
 
 ---
 
@@ -173,11 +168,11 @@ Every prototype is gated by: (a) **byte-identical determinism** (`Scripts/determ
 gates** (never drop below recorded per-rule precision on the 30-project corpus), and (c) **measured wall-time and peak
 RSS improvement** on the corpus before fusing.
 
-| Priority | Target | Prototype | Expected Win | Risk |
-| --- | --- | --- | --- | --- |
-| 1 | `analyzerkit/Summaries` | Compact `BodyIR` lowered once + Tarjan SCC bottom-up ordering | 5–10× faster, 3× less RSS on Telegram-iOS (`arcleak` / `fcheck`) | Low — exact same fixpoint |
-| 2 | `analyzerkit/ControlFlow` | CHK dominators/post-dominators + `UInt64` bitvector dataflow | 3–5× faster `ObligationCore` & `CheckThenAct`; enables natural-loop checks | Low |
-| 3 | `dolly` | Suffix array + Kasai LCP for Type-1/2 + MinHash LSH candidate filter | 3–6× faster, lower peak RAM on 6.5 M LOC | Medium |
-| 4 | `deadwood` | RTA instantiation filter for syntactic protocol dispatch + Direction-Optimizing BFS | Higher recall under `--identity syntactic`; faster large-graph BFS | Low–Medium |
-| 5 | `litmus` | Kaminski–Ammann–Offutt minimal relational subsumption + fastest-suite-first ordering | ~20–35% fewer mutant test runs without losing kills | Low (opt-in or Lean-proved) |
-| 6 | `swift-search` | GRAIL reachability index over condensed SCC DAG | Sub-millisecond repeated reachability queries | Low |
+| Priority | Target | Prototype | Status |
+| --- | --- | --- | --- |
+| 1 | `analyzerkit/Summaries` | Bottom-up Tarjan SCC level scheduling (`CallGraphSCC.swift`, Bourdoncle 1993) + per-function slice parsing + demand seeding | **Landed** (`922eb93`); acyclic call chains settle in 1 propagation round |
+| 2 | `analyzerkit/ControlFlow` | CHK `DominatorTree` (`Dominators.swift`), RPO forward dataflow solver (`Dataflow.swift`), GRAIL `ReachabilityIndex` (`ReachabilityIndex.swift`) | **Landed** (`cfa1ed9`, `b629b2c`) |
+| 3 | `litmus` | FaMT fastest-suite-first per-test reach ordering (`3915229`) + selection-control reuse across batches (`2497bcc`) | **Landed** |
+| 4 | `dolly` | Already uses SA-IS + Kasai LCP + MinHash LSH + parallel union-find; optional b-bit MinHash / Winnowing for >5 M LOC | Audited; deferred until corpus >5 M LOC hits RAM ceiling |
+| 5 | `deadwood` | Already uses Beamer Direction-Optimizing `ParallelBFS`; RTA instantiation filter for syntactic protocol dispatch | Evaluated; deferred (high FP risk on existential DI without full type resolution; `--identity index` solves it cleanly) |
+| 6 | `analyzerkit/Summaries` | Compact `BodyIR` lowered once per function (eliminating repeat `SwiftParser` calls on cyclic SCCs) | Next if profiling on 30-project corpus shows cyclic SCC re-parse >15% of total time |
