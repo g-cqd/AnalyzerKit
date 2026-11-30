@@ -1,0 +1,16 @@
+{
+  "target": 0.9,
+  "floors": {
+    "arcleak:combine-assign-self-cycle": 1.0,
+    "arcleak:combine-sink-self-cycle": 1.0,
+    "arcleak:continuation-overwrite": 1.0,
+    "arcleak:dispatch-source-cycle": 1.0,
+    "arcleak:kvo-observation-self-cycle": 1.0,
+    "arcleak:mutual-strong-properties": 1.0,
+    "arcleak:notification-observer-leak": 1.0,
+    "arcleak:stored-closure-strong-self": 1.0,
+    "arcleak:task-nonterminating-self": 1.0,
+    "arcleak:unstored-lifetime-token": 1.0,
+    "arcleak:urlsession-delegate-leak": 1.0
+  }
+}

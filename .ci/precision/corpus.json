@@ -1,0 +1,125 @@
+{
+  "corpusVersion": 1,
+  "measuredOn": "2026-11-30",
+  "projects": 30,
+  "note": "Human-verified sample across the 30 open-source Swift projects (6.5M LOC). Extended monotonically as new rules and samples are audited (ADR-0034).",
+  "labels": [
+    {
+      "tool": "arcleak",
+      "rule": "stored-closure-strong-self",
+      "project": "Moya",
+      "path": "Examples/Basic/ViewController.swift",
+      "line": 68,
+      "verdict": "tp",
+      "note": "lazy var progressClosure captures self strongly on ViewController"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "stored-closure-strong-self",
+      "project": "Moya",
+      "path": "Examples/Basic/ViewController.swift",
+      "line": 74,
+      "verdict": "tp",
+      "note": "lazy var progressCompletionClosure captures self strongly on ViewController"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "combine-sink-self-cycle",
+      "project": "Moya",
+      "path": "Examples/Basic/ViewController.swift",
+      "line": 45,
+      "verdict": "tp",
+      "note": "self.cancellable stores sink closure capturing self strongly"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "unstored-lifetime-token",
+      "project": "Signal-iOS",
+      "path": "SignalServiceKit/Environment/BuildFlags.swift",
+      "line": 358,
+      "verdict": "tp",
+      "note": "addObserver return token discarded (comment explicitly acknowledges leak in tests)"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "mutual-strong-properties",
+      "project": "Signal-iOS",
+      "path": "Signal/Provisioning/UserInterface/BaseQuickRestoreQRCodeViewController.swift",
+      "line": 28,
+      "verdict": "tp",
+      "note": "ProvisioningSocketManager.delegate is strong (missing weak); self holds manager and manager.delegate = self"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "task-nonterminating-self",
+      "project": "Signal-iOS",
+      "path": "Signal/Backups/LinkedDeviceBackupSettingsViewController.swift",
+      "line": 355,
+      "verdict": "tp",
+      "note": "lastBackupFetchTask stores Task capturing self strongly with cancel() only in deinit"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "combine-assign-self-cycle",
+      "project": "Alamofire",
+      "path": "watchOS Example/watchOS Example WatchKit Extension/Networking.swift",
+      "line": 35,
+      "verdict": "tp",
+      "note": "assign(to: \\.message, on: self) stored in self.storage retains self strongly"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "token-stored-in-local",
+      "project": "WordPress-iOS",
+      "path": "WordPress/Classes/ViewRelated/Post/PostEditor.swift",
+      "line": 105,
+      "verdict": "fp",
+      "note": "local cancellables array is later retained via objc_setAssociatedObject(self, &cancellablesKey, cancellables, ...)"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "continuation-overwrite",
+      "project": "Signal-iOS",
+      "path": "Signal/util/DocumentPickerCoordinator.swift",
+      "line": 23,
+      "verdict": "tp",
+      "note": "self.continuation overwritten without checking/resuming prior continuation"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "dispatch-source-cycle",
+      "project": "Telegram-iOS",
+      "path": "submodules/GraphCore/Sources/Helpers/DisplayLinkService.swift",
+      "line": 41,
+      "verdict": "tp",
+      "note": "dispatchSourceTimer stored on self captures self strongly in setEventHandler (singleton masks leak, cycle is real)"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "kvo-observation-self-cycle",
+      "project": "firefox-ios",
+      "path": "focus-ios/Blockzilla/Modules/WebView/LegacyWebViewController.swift",
+      "line": 180,
+      "verdict": "tp",
+      "note": "progressObserver stored on self with KVO closure capturing self strongly"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "urlsession-delegate-leak",
+      "project": "Signal-iOS",
+      "path": "SignalServiceKit/Network/ProxiedContentDownloader.swift",
+      "line": 462,
+      "verdict": "tp",
+      "note": "URLSession retains delegate: self strongly with no invalidation"
+    },
+    {
+      "tool": "arcleak",
+      "rule": "notification-observer-leak",
+      "project": "firefox-ios",
+      "path": "MozillaRustComponents/Sources/MozillaRustComponentsWrapper/FxAClient/FxAccountManager.swift",
+      "line": 516,
+      "verdict": "tp",
+      "note": "block observer captures self strongly and token is discarded with _ ="
+    }
+  ]
+}
