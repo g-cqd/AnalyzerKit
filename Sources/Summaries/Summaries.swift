@@ -129,11 +129,12 @@ public struct Summaries: Sendable {
     public init(_ corpus: Program, demand: [FunctionKey]? = nil) {
         var current: [FunctionKey: FunctionSummary] = [:]
         var dependents: [FunctionKey: Set<FunctionKey>] = [:]
-        // Every function in the first round; afterwards only those calling one whose summary changed. Each round is
-        // computed from the previous round's summaries only, so the order within a round does not matter: it walks one
-        // file at a time, parsed again and released.
+        var calleesOf: [FunctionKey: Set<FunctionKey>] = [:]
+        // Round 1 summarizes the initial set and discovers call edges; subsequent rounds propagate in
+        // bottom-up SCC level order (Bourdoncle 1993, `CallGraphSCC`) so acyclic call chains settle in one
+        // round instead of one round per hop. Within each level, files are walked in parallel reading only
+        // committed summaries from lower levels / prior rounds, keeping the fixpoint deterministic.
         var pending = demand.map { Array(Set($0).intersection(corpus.functions.keys)).sorted() } ?? corpus.functionKeys
-        var changed: Set<FunctionKey> = []
         var round = 0
         var sizes: [(functions: Int, files: Int)] = []
         // Each function's call sites from its latest walk. A function is walked again only when a callee's summary
@@ -141,15 +142,11 @@ public struct Summaries: Sendable {
         var latestSites: [FunctionKey: [(callee: FunctionKey, held: Set<Region>)]] = [:]
         // Demand tracks which callees have already been queued, so each newly discovered callee is checked once.
         var queued = Set(pending)
-        while !pending.isEmpty, round < Self.maximumRounds {
-            round += 1
-            let groups = corpus.byFile(pending)
-            sizes.append((pending.count, groups.count))
-            var next = current
-            changed = []
-            // The files of a round are walked on every core: each walk reads only the previous round's summaries.
-            let previous = current
-            let walked = concurrentMap(groups) { group in
+
+        func walkBatch(_ keys: [FunctionKey], reading snapshot: [FunctionKey: FunctionSummary]) -> [Walked] {
+            let groups = corpus.byFile(keys)
+            sizes.append((keys.count, groups.count))
+            return concurrentMap(groups) { group in
                 // When only a few functions in a file are pending, slice-parse just those bodies instead of reparsing
                 // the whole file; when many are pending, one whole-file parse avoids per-function parser setup.
                 let wholeFile: ParsedFile? = group.keys.count > 8 ? corpus.parse(group.path, withLineTable: false) : nil
@@ -171,7 +168,7 @@ public struct Summaries: Sendable {
                         declaration,
                         body: body,
                         corpus: corpus,
-                        summaries: previous,
+                        summaries: snapshot,
                         offsetAdjustment: adjustment
                     )
                     return Walked(
@@ -181,25 +178,91 @@ public struct Summaries: Sendable {
                         callSites: result.callSites
                     )
                 }
-            }
+            }.flatMap { $0 }
+        }
+
+        while !pending.isEmpty, round < Self.maximumRounds {
+            round += 1
+            // On round 1 we don't know call edges yet: walk everything in one parallel batch.
+            // On later rounds, partition `pending` into bottom-up SCC levels and evaluate each level in
+            // order so a callee's updated summary is already visible to its callers in the same round.
+            // On round 1 we don't know call edges yet: walk everything in one parallel batch.
+            // On later rounds, expand `pending` along known `dependents` into bottom-up SCC levels and
+            // lazily walk only functions whose callee actually changed (or that started in `pending`).
+            // That settles any acyclic call chain of depth d in a single round instead of d rounds.
+            var changed: Set<FunctionKey> = []
             var newlyDiscovered: Set<FunctionKey> = []
-            for result in walked.joined() {
-                latestSites[result.key] = result.callSites
-                for callee in result.callees {
-                    dependents[callee, default: []].insert(result.key)
-                    if demand != nil, !queued.contains(callee), corpus.functions[callee] != nil {
-                        queued.insert(callee)
-                        newlyDiscovered.insert(callee)
+
+            func record(_ walked: [Walked], onChange: (FunctionKey) -> Void) {
+                for result in walked {
+                    latestSites[result.key] = result.callSites
+                    calleesOf[result.key] = result.callees
+                    for callee in result.callees {
+                        dependents[callee, default: []].insert(result.key)
+                        if demand != nil, !queued.contains(callee), corpus.functions[callee] != nil {
+                            queued.insert(callee)
+                            newlyDiscovered.insert(callee)
+                        }
+                    }
+                    if current[result.key] != result.summary {
+                        current[result.key] = result.summary
+                        changed.insert(result.key)
+                        onChange(result.key)
+                    } else if current[result.key] == nil {
+                        current[result.key] = result.summary
                     }
                 }
-                next[result.key] = result.summary
-                if current[result.key] != result.summary { changed.insert(result.key) }
             }
-            current = next
-            var affected: Set<FunctionKey> = []
-            for key in changed { affected.formUnion(dependents[key] ?? []) }
-            affected.formUnion(newlyDiscovered)
-            pending = affected.sorted()
+
+            if round == 1 {
+                let snapshot = current
+                record(walkBatch(pending, reading: snapshot)) { _ in }
+                var affected: Set<FunctionKey> = []
+                for key in changed { affected.formUnion(dependents[key] ?? []) }
+                affected.formUnion(newlyDiscovered)
+                pending = affected.sorted()
+            } else {
+                // Expand `pending` upward along known `dependents` into bottom-up SCC levels and lazily walk
+                // only functions whose callee actually changed (or that started in `pending`). Any acyclic call
+                // chain settles in one round instead of one round per hop.
+                var universe = Set(pending)
+                var frontier = pending
+                while let u = frontier.popLast() {
+                    for caller in dependents[u] ?? [] where universe.insert(caller).inserted {
+                        frontier.append(caller)
+                    }
+                }
+                let sccs = CallGraphSCC.bottomUp(nodes: Array(universe), callees: calleesOf)
+                let levels = CallGraphSCC.levels(components: sccs, callees: calleesOf).map {
+                    $0.flatMap { $0 }.sorted()
+                }
+                var levelOf: [FunctionKey: Int] = [:]
+                for (lv, batch) in levels.enumerated() {
+                    for k in batch { levelOf[k] = lv }
+                }
+                var dirty = Set(pending)
+                for (lv, batch) in levels.enumerated() {
+                    let toWalk = batch.filter { dirty.contains($0) }
+                    guard !toWalk.isEmpty else { continue }
+                    let snapshot = current
+                    record(walkBatch(toWalk, reading: snapshot)) { key in
+                        for caller in dependents[key] ?? [] {
+                            if let callerLv = levelOf[caller], callerLv > lv {
+                                dirty.insert(caller)
+                            }
+                        }
+                    }
+                }
+                var nextPending: Set<FunctionKey> = []
+                for key in changed {
+                    let keyLv = levelOf[key] ?? Int.max
+                    for caller in dependents[key] ?? [] where (levelOf[caller] ?? -1) <= keyLv {
+                        nextPending.insert(caller)
+                    }
+                }
+                nextPending.formUnion(newlyDiscovered)
+                pending = nextPending.sorted()
+            }
         }
         summaries = current
         inconclusive = round == Self.maximumRounds && !pending.isEmpty ? Set(pending) : []
