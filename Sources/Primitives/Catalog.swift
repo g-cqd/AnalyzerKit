@@ -360,6 +360,27 @@ public enum Catalog {
         )
     ]
 
+    // MARK: - Mutation of values
+
+    /// Methods that mutate the value they are called on: `items.append(x)` writes `items`. Typed: a call on a value
+    /// whose type is not stated or known matches none.
+    public static let mutations: [Symbol] = {
+        let array = [
+            "append", "insert", "remove", "removeAll", "removeFirst", "removeLast", "removeSubrange", "replaceSubrange",
+            "sort", "reverse", "shuffle", "swapAt", "popLast", "reserveCapacity",
+        ]
+        let set = [
+            "insert", "remove", "removeAll", "removeFirst", "update", "formUnion", "formIntersection",
+            "formSymmetricDifference", "subtract", "reserveCapacity",
+        ]
+        let dictionary = ["updateValue", "removeValue", "removeAll", "merge", "reserveCapacity"]
+        return array.map { Symbol("Array", $0) } + set.map { Symbol("Set", $0) }
+            + dictionary.map { Symbol("Dictionary", $0) }
+    }()
+
+    /// Where ``mutations`` are documented.
+    public static let mutationsCitation = "https://developer.apple.com/documentation/swift/rangereplaceablecollection"
+
     // MARK: - Thread identity
 
     /// Values that identify the calling thread: compared for equality with a stored identity, they test whether code
@@ -557,6 +578,7 @@ public enum Catalog {
         for entry in confinements { all.insert(entry.call) }
         for entry in projections { all.insert(entry.call) }
         for entry in threadIdentities { all.insert(entry.value) }
+        all.formUnion(mutations)
         all.insert(threadEquality)
         return all.sorted()
     }()

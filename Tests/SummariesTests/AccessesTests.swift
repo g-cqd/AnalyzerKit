@@ -1,0 +1,168 @@
+import Testing
+
+@testable import Summaries
+
+/// Accesses with their sections and dependencies, on the check-then-act shapes the old rules missed or misread.
+@Suite struct AccessesTests {
+    private func accesses(_ source: String, _ type: String, _ name: String, _ labels: [String] = [])
+        -> FunctionAccesses?
+    {
+        let corpus = Corpus(sources: [("F.swift", source)])
+        return Summaries(corpus).accesses(of: FunctionKey(type: type, name: name, labels: labels), in: corpus)
+    }
+
+    /// The writes of `member` that depend on a read of it from an earlier section.
+    private func staleWrites(_ result: FunctionAccesses?, _ member: String) -> [Access] {
+        guard let result else { return [] }
+        return result.accesses.filter { write in
+            write.kind == .write && write.member == member
+                && write.dependsOn.contains { result.accesses[$0].member == member }
+        }
+    }
+
+    @Test func `a check under one manual lock acquisition and a write under another`() {
+        let result = accesses(
+            """
+            final class Cache {
+                private let lock = NSLock()
+                private var value: Int?
+                func load() -> Int {
+                    lock.lock()
+                    let cached = value
+                    lock.unlock()
+                    if let cached { return cached }
+                    let computed = 42
+                    lock.lock()
+                    value = computed
+                    lock.unlock()
+                    return computed
+                }
+            }
+            """,
+            "Cache",
+            "load"
+        )
+        #expect(staleWrites(result, "value").count == 1)
+        #expect(result?.boundaries.map(\.kind) == [.release, .release])
+    }
+
+    @Test func `the same check and write in one acquisition is not stale`() {
+        let result = accesses(
+            """
+            final class Cache {
+                private let lock = NSLock()
+                private var value: Int?
+                func load() -> Int {
+                    lock.withLock {
+                        if let cached = value { return cached }
+                        value = 42
+                        return 42
+                    }
+                }
+            }
+            """,
+            "Cache",
+            "load"
+        )
+        #expect(staleWrites(result, "value").isEmpty)
+    }
+
+    @Test func `two blocks on a serial queue are two sections`() {
+        let result = accesses(
+            """
+            final class Store {
+                private let queue = DispatchQueue(label: "store")
+                private var items: [Int] = []
+                func addIfMissing(_ x: Int) {
+                    let present = queue.sync { items.contains(x) }
+                    if !present { queue.sync { items.append(x) } }
+                }
+            }
+            """,
+            "Store",
+            "addIfMissing",
+            ["_"]
+        )
+        #expect(staleWrites(result, "items").count == 1)
+    }
+
+    @Test func `os_unfair_lock regions and a check across them`() {
+        let result = accesses(
+            """
+            final class Counter {
+                private var lock = os_unfair_lock()
+                private var count = 0
+                func incrementIfBelow(_ limit: Int) {
+                    os_unfair_lock_lock(&lock); let current = count; os_unfair_lock_unlock(&lock)
+                    if current < limit { os_unfair_lock_lock(&lock); count = current + 1; os_unfair_lock_unlock(&lock) }
+                }
+            }
+            """,
+            "Counter",
+            "incrementIfBelow",
+            ["_"]
+        )
+        #expect(staleWrites(result, "count").count == 1)
+    }
+
+    @Test func `an await between a check and a write is a boundary`() {
+        let result = accesses(
+            """
+            actor Downloader {
+                private var cache: [String: Int] = [:]
+                func fetch(_ key: String) async -> Int {
+                    if let hit = cache[key] { return hit }
+                    let value = await download(key)
+                    cache[key] = value
+                    return value
+                }
+                private func download(_ key: String) async -> Int { 1 }
+            }
+            """,
+            "Downloader",
+            "fetch",
+            ["_"]
+        )
+        #expect(staleWrites(result, "cache").count == 1)
+        #expect(result?.boundaries.map(\.kind) == [.suspension])
+    }
+
+    @Test func `a write that re-reads after the boundary, under no stale condition, is current`() {
+        let result = accesses(
+            """
+            @MainActor final class Store {
+                private var state = 0
+                func handle() async {
+                    await work()
+                    state = state + 1
+                }
+                private func work() async {}
+            }
+            """,
+            "Store",
+            "handle"
+        )
+        #expect(staleWrites(result, "state").isEmpty)
+    }
+
+    @Test func `a private function whose callers hold the lock starts with it held`() {
+        let result = accesses(
+            """
+            final class Socket {
+                private let lock = NSLock()
+                private var shouldReport = true
+                func fail() { lock.withLock { reportErrorWithLock() } }
+                private func reportErrorWithLock() {
+                    guard shouldReport else { return }
+                    shouldReport = false
+                }
+            }
+            """,
+            "Socket",
+            "reportErrorWithLock"
+        )
+        #expect(result?.heldByCallers == [Region(path: "self.lock", primitive: "nslock")])
+        #expect(result?.accesses.allSatisfy { !$0.held.isEmpty } == true)
+        #expect(staleWrites(result, "shouldReport").isEmpty)
+    }
+}

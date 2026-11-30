@@ -69,6 +69,8 @@ public struct Corpus {
     /// How many times each name is referenced in the sources (an identifier in an expression, not a declaration's
     /// name): a function every reference of which is a resolved call has no caller the summaries did not see.
     var references: [String: Int] = [:]
+    /// Each file's line table, for the positions of accesses.
+    var converters: [String: SourceLocationConverter] = [:]
 
     /// Collects `sources`, reading the `#if` clauses `conditions` make active (the host platform's by default, with its
     /// runtimes: a summary follows the code a build compiles, one clause per `#if`).
@@ -78,11 +80,14 @@ public struct Corpus {
             let collector = DeclarationCollector(path: path)
             let bytes = Array(source.utf8)
             let tree = Parser.parse(source: source)
+            let walked: SourceFileSyntax
             if let active = conditions.activeSource(bytes, tree: tree) {
-                collector.walk(Parser.parse(source: String(decoding: active, as: UTF8.self)))
+                walked = Parser.parse(source: String(decoding: active, as: UTF8.self))
             } else {
-                collector.walk(tree)
+                walked = tree
             }
+            collector.walk(walked)
+            converters[path] = SourceLocationConverter(fileName: path, tree: walked)
             types.formUnion(collector.types)
             for (type, list) in collector.members {
                 members[type, default: [:]].merge(list) { first, _ in first }

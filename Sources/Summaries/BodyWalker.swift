@@ -256,6 +256,8 @@ struct BodyWalker {
     var callees: Set<FunctionKey> = []
     /// The domain each returned value tests (nil for one that tests none).
     var conditions: [Domain?] = []
+    /// Set when the walk records accesses (``Summaries/accesses(of:in:)``).
+    var recording: AccessRecording?
     /// Each call of a function of the sources, with the regions held there that the callee can name (paths from its
     /// `self`).
     var callSites: [(callee: FunctionKey, held: Set<Region>)] = []
@@ -291,6 +293,8 @@ struct BodyWalker {
 
     /// Walks statements holding `held`, and returns what is held after them.
     mutating func walk(_ statements: CodeBlockItemListSyntax, held: [Region]) -> [Region] {
+        recording?.guards.append([])
+        defer { recording?.guards.removeLast() }
         var held = held
         var deferred: [CodeBlockSyntax] = []
         for item in statements {
@@ -308,7 +312,13 @@ struct BodyWalker {
         if let declaration = item.as(VariableDeclSyntax.self) {
             var held = held
             for binding in declaration.bindings {
+                let firstRead = recording?.accesses.count ?? 0
                 if let value = binding.initializer?.value { held = evaluate(value, held: held) }
+                if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+                    let value = binding.initializer?.value
+                {
+                    derive(name, readsFrom: firstRead, in: value)
+                }
                 if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
                     let annotated = binding.typeAnnotation.flatMap { TypeName.normalize($0.type.trimmedDescription) }
                     let constructed = binding.initializer.flatMap { resolver.type(of: $0.value) }
@@ -346,9 +356,10 @@ struct BodyWalker {
             return after
         }
         if let guardStatement = statement.as(GuardStmtSyntax.self) {
-            var after = held
-            for condition in guardStatement.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+            let (after, reads) = evaluateConditions(guardStatement.conditions, held: held)
             _ = walk(guardStatement.body.statements, held: after)
+            // The rest of the block runs only when the guard passed.
+            if recording != nil { recording!.guards[recording!.guards.count - 1].formUnion(reads) }
             return after
         }
         if let throwStatement = statement.as(ThrowStmtSyntax.self) {
@@ -359,8 +370,9 @@ struct BodyWalker {
             return intersect(after, walk(loop.body.statements, held: after))
         }
         if let loop = statement.as(WhileStmtSyntax.self) {
-            var after = held
-            for condition in loop.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+            let (after, reads) = evaluateConditions(loop.conditions, held: held)
+            recording?.conditions.append(reads)
+            defer { recording?.conditions.removeLast() }
             return intersect(after, walk(loop.body.statements, held: after))
         }
         if let loop = statement.as(RepeatStmtSyntax.self) {
@@ -381,7 +393,11 @@ struct BodyWalker {
     private mutating func walkExpressionStatement(_ expression: ExprSyntax, held: [Region]) -> [Region] {
         if let ifExpression = expression.as(IfExprSyntax.self) { return walkIf(ifExpression, held: held) }
         if let switchExpression = expression.as(SwitchExprSyntax.self) {
+            let firstRead = recording?.accesses.count ?? 0
             let after = evaluate(switchExpression.subject, held: held)
+            let reads = readsSince(firstRead)
+            recording?.conditions.append(reads)
+            defer { recording?.conditions.removeLast() }
             var result: [Region]?
             for case .switchCase(let switchCase) in switchExpression.cases {
                 let branch = walk(switchCase.statements, held: after)
@@ -393,8 +409,15 @@ struct BodyWalker {
     }
 
     private mutating func walkIf(_ ifExpression: IfExprSyntax, held: [Region]) -> [Region] {
-        var after = held
-        for condition in ifExpression.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+        let (after, conditionReads) = evaluateConditions(ifExpression.conditions, held: held)
+        recording?.conditions.append(conditionReads)
+        defer {
+            recording?.conditions.removeLast()
+            // `if c { return }` without `else`: what follows runs only when `c` was false, as after a `guard`.
+            if recording != nil, ifExpression.elseBody == nil, Self.exits(ifExpression.body) {
+                recording!.guards[recording!.guards.count - 1].formUnion(conditionReads)
+            }
+        }
         let then = walk(ifExpression.body.statements, held: after)
         switch ifExpression.elseBody {
         case .none: return intersect(after, then)
@@ -427,12 +450,36 @@ struct BodyWalker {
             if isConfinementCall(call) || isAssertionName(call) { acted = actedBefore }
             return apply(call, held: held)
         }
+        if let awaitExpression = Syntax(node).as(AwaitExprSyntax.self) {
+            held = evaluate(awaitExpression.expression, held: held)
+            // The function may be suspended here: another task can run before what follows.
+            recording?.boundary(.suspension, at: awaitExpression)
+            return held
+        }
         if let sequence = Syntax(node).as(SequenceExprSyntax.self) {
+            // Sequences are not folded: `x = a + 1` is five elements, the target, `=`, and the value after it.
             let elements = Array(sequence.elements)
-            if elements.count == 3, elements[1].is(AssignmentExprSyntax.self) {
-                held = evaluate(elements[2], held: held)
-                recordStore(target: elements[0], value: elements[2])
+            let isAssignment = elements.count >= 3 && elements[1].is(AssignmentExprSyntax.self)
+            let compound =
+                elements.count >= 3
+                && (elements[1].as(BinaryOperatorExprSyntax.self).map {
+                    Self.compoundOperators.contains($0.operator.text)
+                } ?? false)
+            if isAssignment || compound {
+                let firstRead = recording?.accesses.count ?? 0
+                let value = elements.dropFirst(2)
+                for element in value { held = evaluate(element, held: held) }
+                // `x += 1` reads x first, in the same section.
+                if compound { held = evaluate(elements[0], held: held) }
+                if value.count == 1 { recordStore(target: elements[0], value: elements[2]) }
+                recordWrite(target: elements[0], valueReadsFrom: firstRead, value: Array(value), held: held)
                 acted = true
+                return held
+            }
+        }
+        if recording != nil, let expression = Syntax(node).as(ExprSyntax.self), let member = selfMember(expression) {
+            if case .unknown = resolver.resolveGetter(expression) {
+                _ = recording!.record(.read, member: member, at: expression, held: held)
                 return held
             }
         }
@@ -454,6 +501,8 @@ struct BodyWalker {
 
     /// What a resolved call does to the held regions and the summary.
     private mutating func apply(_ call: FunctionCallExprSyntax, held: [Region]) -> [Region] {
+        anchors.append(Syntax(call))
+        defer { anchors.removeLast() }
         let callee = resolver.resolve(call)
         let closures = closureArguments(of: call)
         switch callee {
@@ -536,6 +585,12 @@ struct BodyWalker {
             return held
         }
         acted = true
+        // A mutating method on a stored property writes it.
+        if Catalog.mutations.contains(symbol), let receiver, let member = Self.member(ofPath: receiver) {
+            let deps = argumentDerivations(call)
+            _ = recording?.record(.write, member: member, at: call, held: held, dependsOn: deps)
+            return held
+        }
         // Mutual exclusion.
         for exclusion in Catalog.exclusions {
             guard let lockPath = lockPath(exclusion.lock, call: call, receiver: receiver) else { continue }
@@ -636,6 +691,7 @@ struct BodyWalker {
 
     /// Releases `region`: the last hold of it, or, when none is held, a release of the caller's.
     private mutating func release(_ region: Region, from held: [Region]) -> [Region] {
+        if recording != nil, let anchor = currentAnchor { recording!.boundary(.release, at: anchor) }
         var remaining = held
         if let index = remaining.lastIndex(of: region) {
             remaining.remove(at: index)
@@ -761,6 +817,104 @@ struct BodyWalker {
             summary.confinement.insert(tested)
         }
         return true
+    }
+
+    /// Whether a block always leaves its enclosing scope: it ends with `return`, `throw`, `break` or `continue`.
+    static func exits(_ block: CodeBlockSyntax) -> Bool {
+        guard let last = block.statements.last?.item else { return false }
+        return last.is(ReturnStmtSyntax.self) || last.is(ThrowStmtSyntax.self) || last.is(BreakStmtSyntax.self)
+            || last.is(ContinueStmtSyntax.self)
+    }
+
+    static let compoundOperators: Set<String> = ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+
+    /// The syntax a release happens at, for the boundary's line: the call being applied.
+    var currentAnchor: Syntax? { anchors.last }
+
+    /// The calls being applied, innermost last.
+    var anchors: [Syntax] = []
+
+    /// The stored property of `self` an expression names: `x`, `self.x`, `self.x.y` → `x`.
+    private func selfMember(_ expression: ExprSyntax) -> String? {
+        guard expression.is(DeclReferenceExprSyntax.self) || expression.is(MemberAccessExprSyntax.self),
+            let path = resolver.path(of: expression)
+        else { return nil }
+        return Self.member(ofPath: path)
+    }
+
+    static func member(ofPath path: String) -> String? {
+        guard path.hasPrefix("self.") else { return nil }
+        return path.dropFirst("self.".count).split(separator: ".").first.map(String.init)
+    }
+
+    /// A branch's conditions: what is held after them, and the reads they depend on (directly, or through the locals
+    /// they name).
+    private mutating func evaluateConditions(
+        _ conditions: ConditionElementListSyntax,
+        held: [Region]
+    ) -> (held: [Region], reads: Set<Int>) {
+        let firstRead = recording?.accesses.count ?? 0
+        var after = held
+        for condition in conditions { after = evaluateCondition(condition, held: after) }
+        return (after, readsSince(firstRead).union(localDerivations(in: conditions)))
+    }
+
+    /// A condition: `if let x = expr` binds `x` to what `expr` read.
+    private mutating func evaluateCondition(_ condition: ConditionElementSyntax, held: [Region]) -> [Region] {
+        if case .optionalBinding(let binding) = condition.condition, let value = binding.initializer?.value {
+            let firstRead = recording?.accesses.count ?? 0
+            let after = evaluate(value, held: held)
+            if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                derive(name, readsFrom: firstRead, in: value)
+            }
+            return after
+        }
+        return evaluate(Syntax(condition.condition), held: held)
+    }
+
+    private func readsSince(_ first: Int) -> Set<Int> {
+        guard let recording else { return [] }
+        return Set((first..<recording.accesses.count).filter { recording.accesses[$0].kind == .read })
+    }
+
+    /// Records that local `name` derives from the reads made since `first`, and from the locals `value` names.
+    private mutating func derive(_ name: String, readsFrom first: Int, in value: ExprSyntax) {
+        guard recording != nil else { return }
+        recording!.derived[name] = readsSince(first).union(localDerivations(in: value))
+    }
+
+    /// The reads the locals an expression names derive from.
+    private func localDerivations(in node: some SyntaxProtocol) -> Set<Int> {
+        guard let recording else { return [] }
+        var reads: Set<Int> = []
+        for token in Syntax(node).tokens(viewMode: .sourceAccurate) {
+            guard case .identifier = token.tokenKind else { continue }
+            reads.formUnion(recording.derived[token.text] ?? [])
+        }
+        return reads
+    }
+
+    private func argumentDerivations(_ call: FunctionCallExprSyntax) -> Set<Int> {
+        var reads = recording?.controlDependencies ?? []
+        for argument in call.arguments { reads.formUnion(localDerivations(in: argument.expression)) }
+        return reads
+    }
+
+    /// `self.x = value`, `x += 1`: a write of a stored property, depending on the enclosing conditions and on the
+    /// earlier reads the value's locals derive from.
+    private mutating func recordWrite(
+        target: ExprSyntax,
+        valueReadsFrom first: Int,
+        value: [ExprSyntax],
+        held: [Region]
+    ) {
+        guard recording != nil else { return }
+        var target = target
+        if let subscriptCall = target.as(SubscriptCallExprSyntax.self) { target = subscriptCall.calledExpression }
+        guard let path = resolver.path(of: target), let member = Self.member(ofPath: path) else { return }
+        var deps = recording!.controlDependencies
+        for element in value { deps.formUnion(localDerivations(in: element)) }
+        _ = recording!.record(.write, member: member, at: target, held: held, dependsOn: deps)
     }
 
     /// The domain a Boolean expression tests: `Thread.isMainThread`; the calling thread's identity compared with a
