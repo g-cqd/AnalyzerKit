@@ -27,12 +27,7 @@
       "id": "precision-ratchet",
       "run": "Scripts/precision-ratchet.py .ci/precision/corpus.json .ci/precision/baseline.json",
       "after": "quality",
-      "title": "Quality · Precision Ratchet",
-      "paths": [
-        ".ci/precision/**",
-        "Scripts/precision-ratchet.py",
-        ".ci/action.json"
-      ]
+      "title": "Quality · Precision Ratchet"
     }
   ]
 }
