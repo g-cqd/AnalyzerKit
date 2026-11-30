@@ -141,6 +141,7 @@ public struct Program {
         for key in functions.keys.sorted() { byName[key.name, default: []].append(key) }
         resolveSpelledTypes()
         computeAncestors()
+        typeNames = types.union(Catalog.typeNames)
         for (type, attributes) in attributesByType.sorted(by: { $0.key < $1.key }) where isolation[type] == nil {
             if let actor = attributes.sorted().first(where: { globalActors.contains($0) }) { isolation[type] = actor }
         }
@@ -219,17 +220,12 @@ public struct Program {
 
     /// Each type with every supertype and conformance the sources declare for it, transitively; computed once.
     private(set) var ancestors: [String: Set<String>] = [:]
-    /// Memoized lookups (``ResolverCache``).
-    let cache = ResolverCache()
+    /// Every type name the sources or the catalog declare: what a name must be to be read as a type.
+    private(set) var typeNames: Set<String> = []
 
     /// Whether `type` is `owner`, conforms to it or inherits from it, through the sources and the catalog.
     func type(_ type: String, matches owner: String) -> Bool {
-        let key = type + "\u{0}" + owner
-        if let known = cache.matches[key] { return known }
-        let result =
-            Catalog.type(type, matches: owner) || (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
-        cache.matches[key] = result
-        return result
+        Catalog.type(type, matches: owner) || (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
     }
 
     private mutating func computeAncestors() {

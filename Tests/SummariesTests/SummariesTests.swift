@@ -194,6 +194,14 @@ import Testing
         let (_, first) = summaries([a, b])
         let (_, second) = summaries([b, a])
         #expect(first.summaries == second.summaries)
+        // Rounds run on every core: repeated runs give the same summaries and the same held-by-callers facts.
+        let sources = (0..<40).map {
+            "final class C\($0) { let lock = NSLock(); func f\($0)(_ b: () -> Void) { lock.withLock { b() } } }"
+        }
+        let runs = (0..<4).map { _ in
+            Summaries(Program(sources: sources.enumerated().map { ("F\($0.offset).swift", $0.element) }))
+        }
+        #expect(runs.allSatisfy { $0.summaries == runs[0].summaries && $0.heldByCallers == runs[0].heldByCallers })
         #expect(
             first[key("B", "x", ["_"])]?.calledClosures[0] == [Region(path: "self.a.lock", primitive: "nslock")]
         )

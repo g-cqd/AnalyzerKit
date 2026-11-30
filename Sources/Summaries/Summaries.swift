@@ -1,3 +1,4 @@
+import Foundation
 import Primitives
 import SwiftSyntax
 
@@ -106,6 +107,8 @@ public struct Summaries: Sendable {
     /// Functions whose summary did not settle within ``maximumRounds``.
     public let inconclusive: Set<FunctionKey>
     public let rounds: Int
+    /// For each round, how many functions it walked and how many files it parsed: what the fixpoint cost.
+    public let roundSizes: [(functions: Int, files: Int)]
 
     public init(_ corpus: Program) {
         var current: [FunctionKey: FunctionSummary] = [:]
@@ -116,24 +119,41 @@ public struct Summaries: Sendable {
         var pending = corpus.functionKeys
         var changed: Set<FunctionKey> = []
         var round = 0
+        var sizes: [(functions: Int, files: Int)] = []
+        // Each function's call sites from its latest walk. A function is walked again only when a callee's summary
+        // changed, so its latest walk used its callees' final summaries: these are the final call sites.
+        var latestSites: [FunctionKey: [(callee: FunctionKey, held: Set<Region>)]] = [:]
         while !pending.isEmpty, round < Self.maximumRounds {
             round += 1
+            let groups = corpus.byFile(pending)
+            sizes.append((pending.count, groups.count))
             var next = current
             changed = []
-            for (path, keys) in corpus.byFile(pending) {
-                let file = corpus.parse(path)
-                for key in keys {
-                    guard let declaration = corpus.functions[key] else { continue }
-                    let (summary, callees, _) = BodyWalker.summarize(
+            // The files of a round are walked on every core: each walk reads only the previous round's summaries.
+            let previous = current
+            let walked = concurrentMap(groups) { group in
+                let file = corpus.parse(group.path)
+                return group.keys.compactMap { key -> Walked? in
+                    guard let declaration = corpus.functions[key] else { return nil }
+                    let result = BodyWalker.summarize(
                         declaration,
                         body: file.body(of: declaration),
                         corpus: corpus,
-                        summaries: current
+                        summaries: previous
                     )
-                    for callee in callees { dependents[callee, default: []].insert(key) }
-                    next[key] = summary
-                    if current[key] != summary { changed.insert(key) }
+                    return Walked(
+                        key: key,
+                        summary: result.summary,
+                        callees: result.callees,
+                        callSites: result.callSites
+                    )
                 }
+            }
+            for result in walked.joined() {
+                latestSites[result.key] = result.callSites
+                for callee in result.callees { dependents[callee, default: []].insert(result.key) }
+                next[result.key] = result.summary
+                if current[result.key] != result.summary { changed.insert(result.key) }
             }
             current = next
             var affected: Set<FunctionKey> = []
@@ -143,20 +163,25 @@ public struct Summaries: Sendable {
         summaries = current
         inconclusive = round == Self.maximumRounds && !pending.isEmpty ? Set(pending) : []
         rounds = round
-        // One more walk with the final summaries, for the regions held at each call.
-        var sites: [FunctionKey: [Set<Region>]] = [:]
-        for (path, keys) in corpus.byFile(corpus.functionKeys) {
+        roundSizes = sizes
+        // Functions still pending when the rounds ran out are walked once more with the last summaries.
+        for (path, keys) in corpus.byFile(inconclusive) {
             let file = corpus.parse(path)
             for key in keys {
                 guard let declaration = corpus.functions[key] else { continue }
-                let walked = BodyWalker.summarize(
-                    declaration,
-                    body: file.body(of: declaration),
-                    corpus: corpus,
-                    summaries: current
-                )
-                for site in walked.callSites { sites[site.callee, default: []].append(site.held) }
+                latestSites[key] =
+                    BodyWalker.summarize(
+                        declaration,
+                        body: file.body(of: declaration),
+                        corpus: corpus,
+                        summaries: current
+                    )
+                    .callSites
             }
+        }
+        var sites: [FunctionKey: [Set<Region>]] = [:]
+        for key in latestSites.keys.sorted() {
+            for site in latestSites[key] ?? [] { sites[site.callee, default: []].append(site.held) }
         }
         var held: [FunctionKey: Set<Region>] = [:]
         for (key, list) in sites {
@@ -170,4 +195,43 @@ public struct Summaries: Sendable {
     }
 
     public subscript(key: FunctionKey) -> FunctionSummary? { summaries[key] }
+}
+
+/// One function's walk in a round.
+struct Walked {
+    let key: FunctionKey
+    let summary: FunctionSummary
+    let callees: Set<FunctionKey>
+    let callSites: [(callee: FunctionKey, held: Set<Region>)]
+}
+
+/// `body` applied to each element on the available cores; the results in the elements' order, so the outcome does not
+/// depend on scheduling.
+func concurrentMap<Element, Result>(_ elements: [Element], _ body: (Element) -> Result) -> [Result] {
+    let slots = Slots<Result>(count: elements.count)
+    withoutActuallyEscaping(body) { body in
+        let shared = UncheckedSendable(body)
+        DispatchQueue.concurrentPerform(iterations: elements.count) { index in
+            slots.set(index, shared.value(elements[index]))
+        }
+    }
+    return slots.values
+}
+
+/// Results written by index from several threads.
+private final class Slots<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Value?]
+
+    init(count: Int) { storage = Array(repeating: nil, count: count) }
+
+    func set(_ index: Int, _ value: Value) { lock.withLock { storage[index] = value } }
+
+    var values: [Value] { lock.withLock { storage.map { $0! } } }
+}
+
+/// A value read by several threads that never mutate it.
+private struct UncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }

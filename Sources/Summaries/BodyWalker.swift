@@ -17,12 +17,6 @@ enum Callee: Equatable {
     case unknown
 }
 
-/// Lookups a resolver repeats for every call: memoized for one program.
-final class ResolverCache: @unchecked Sendable {
-    var typeNames: [String: Bool] = [:]
-    var matches: [String: Bool] = [:]
-}
-
 /// Syntactic identity: which declaration a name or a call means, only where the source proves it.
 struct Resolver {
     let corpus: Program
@@ -76,10 +70,7 @@ struct Resolver {
 
     /// A type name the sources or the catalog declare.
     func isTypeName(_ name: String) -> Bool {
-        if let known = corpus.cache.typeNames[name] { return known }
-        let result = corpus.types.contains(name) || Catalog.typeNames.contains(name)
-        corpus.cache.typeNames[name] = result
-        return result
+        corpus.typeNames.contains(name)
     }
 
     /// The access path of `expression` from the function: `self`, `self.a.b`, `local:x`, `param:x`; nil otherwise.

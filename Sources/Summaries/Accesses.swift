@@ -54,20 +54,15 @@ extension Summaries {
 
     /// The accesses of the functions `keys`, one file parsed at a time.
     public func accesses(of keys: [FunctionKey], in corpus: Program) -> [FunctionKey: FunctionAccesses] {
-        var result: [FunctionKey: FunctionAccesses] = [:]
-        for (path, group) in corpus.byFile(keys) {
-            let file = corpus.parse(path)
-            for key in group {
-                guard let declaration = corpus.functions[key], let body = file.body(of: declaration) else { continue }
-                result[key] = accesses(
-                    of: key,
-                    declaration: declaration,
-                    body: body,
-                    converter: file.converter,
-                    in: corpus
-                )
+        let walked = concurrentMap(corpus.byFile(keys)) { group in
+            let file = corpus.parse(group.path)
+            return group.keys.compactMap { key -> FunctionAccesses? in
+                guard let declaration = corpus.functions[key], let body = file.body(of: declaration) else { return nil }
+                return accesses(of: key, declaration: declaration, body: body, converter: file.converter, in: corpus)
             }
         }
+        var result: [FunctionKey: FunctionAccesses] = [:]
+        for access in walked.joined() { result[access.key] = access }
         return result
     }
 
