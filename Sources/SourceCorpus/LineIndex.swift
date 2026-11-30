@@ -1,3 +1,5 @@
+internal import AemiKernels
+
 /// A file's lines over its bytes, and conversions between the tools' 1-based UTF-8 columns and the 0-based UTF-16
 /// offsets LSP and SARIF count by default (roadmap 0051).
 ///
@@ -15,38 +17,59 @@ public struct LineIndex: Sendable {
     /// Whether each line holds a byte outside ASCII.
     private let wide: [Bool]
 
-    /// Indexes `bytes`, a file's contents.
-    /// - Complexity: O(*n*) in the bytes, one pass.
+    /// Indexes `bytes`, a file's contents using SIMD (`AemiKernels.appendPositions` and `firstNonASCII`).
+    /// - Complexity: O(*n*) in the bytes.
     public init(_ bytes: [UInt8]) {
         self.bytes = bytes
-        var starts = [0]
+        let count = bytes.count
+        guard count > 0 else {
+            self.starts = [0]
+            self.ends = [0]
+            self.wide = [false]
+            return
+        }
+
+        // Fast SIMD pass over the whole buffer to locate every LF (0x0A) and CR (0x0D) plus the first non-ASCII byte
+        // (most Swift source files are pure ASCII, making every per-line wide check O(1)).
+        let firstNonASCII = AemiKernels.firstNonASCII(bytes) ?? count
+        var terminatorOffsets: [UInt32] = []
+        terminatorOffsets.reserveCapacity(max(16, count / 32))
+        AemiKernels.appendPositions(ofEither: 0x0A, 0x0D, in: bytes, into: &terminatorOffsets)
+
+        var starts: [Int] = [0]
         var ends: [Int] = []
         var wide: [Bool] = []
-        var lineIsWide = false
-        do {
-            var index = 0
-            let count = bytes.count
-            while index < count {
-                let byte = bytes[index]
-                if byte > 0x0D {
-                    // Every byte above CR is neither terminator; most are here.
-                    if byte >= 0x80 { lineIsWide = true }
-                    index += 1
-                    continue
-                }
-                guard byte == 0x0A || byte == 0x0D else {
-                    index += 1
-                    continue
-                }
-                ends.append(index)
-                wide.append(lineIsWide)
-                lineIsWide = false
-                index += byte == 0x0D && index + 1 < count && bytes[index + 1] == 0x0A ? 2 : 1
-                starts.append(index)
+        starts.reserveCapacity(terminatorOffsets.count + 1)
+        ends.reserveCapacity(terminatorOffsets.count + 1)
+        wide.reserveCapacity(terminatorOffsets.count + 1)
+
+        var lineStart = 0
+        var tIdx = 0
+        bytes.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            func isWide(from start: Int, to end: Int) -> Bool {
+                guard firstNonASCII < end, start < end else { return false }
+                let length = end - start
+                return unsafe AemiKernels.firstNonASCII(base: base + start, count: length) < length
             }
+            while tIdx < terminatorOffsets.count {
+                let pos = Int(terminatorOffsets[tIdx])
+                ends.append(pos)
+                wide.append(isWide(from: lineStart, to: pos))
+                // Collapse CRLF into a single terminator.
+                if bytes[pos] == 0x0D, pos + 1 < count, bytes[pos + 1] == 0x0A {
+                    lineStart = pos + 2
+                    tIdx += 2
+                } else {
+                    lineStart = pos + 1
+                    tIdx += 1
+                }
+                starts.append(lineStart)
+            }
+            ends.append(count)
+            wide.append(isWide(from: lineStart, to: count))
         }
-        ends.append(bytes.count)
-        wide.append(lineIsWide)
+
         self.starts = starts
         self.ends = ends
         self.wide = wide

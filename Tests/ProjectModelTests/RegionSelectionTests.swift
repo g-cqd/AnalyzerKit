@@ -37,6 +37,15 @@ import Testing
         let selection = try RegionSelection(include: "all", exclude: nil)
         #expect(!selection.isIncluded(.production))
     }
+    @Test func `isExcluded reports explicitly excluded non-production regions and never production`() {
+        let selection = RegionSelection(include: [.test, .generated], exclude: [.generated, .mock])
+        #expect(!selection.isExcluded(.production))
+        #expect(!selection.isExcluded(.test))
+        #expect(selection.isExcluded(.generated))
+        #expect(selection.isExcluded(.mock))
+        #expect(selection.isExcluded([.test, .mock]))
+        #expect(!RegionSelection.none.isExcluded(.test))
+    }
 }
 
 @Suite struct MockConventionsTests {

@@ -429,7 +429,9 @@ struct BodyWalker {
             let (after, reads) = evaluateConditions(guardStatement.conditions, held: held)
             // A `guard`'s body leaves the scope: a boundary inside it is on no path to what follows.
             let sectionBefore = recording?.section
+            recording?.exitingDepth += 1
             _ = walk(guardStatement.body.statements, held: after)
+            recording?.exitingDepth -= 1
             if let sectionBefore { recording?.section = sectionBefore }
             // The rest of the block runs only when the guard passed.
             if recording != nil { recording!.guards[recording!.guards.count - 1].formUnion(reads) }
@@ -500,8 +502,11 @@ struct BodyWalker {
         // A branch that always leaves, without an `else`: what follows the `if` runs only when it was not taken, so a
         // boundary inside it is on no path to that code.
         let sectionBefore = recording?.section
+        let thenExitsWithoutElse = ifExpression.elseBody == nil && Self.exits(ifExpression.body)
+        if thenExitsWithoutElse { recording?.exitingDepth += 1 }
         let then = walk(ifExpression.body.statements, held: after)
-        if let sectionBefore, ifExpression.elseBody == nil, Self.exits(ifExpression.body) {
+        if thenExitsWithoutElse { recording?.exitingDepth -= 1 }
+        if let sectionBefore, thenExitsWithoutElse {
             recording?.section = sectionBefore
         }
         // The `else` starts where the `if` does; what follows continues from a branch that does not leave.
@@ -554,6 +559,7 @@ struct BodyWalker {
             return apply(call, held: held)
         }
         if let awaitExpression = Syntax(node).as(AwaitExprSyntax.self) {
+            summary.suspends = true
             held = evaluate(awaitExpression.expression, held: held)
             // The function may be suspended here: another task can run before what follows.
             recording?.boundary(.suspension, at: awaitExpression, detail: awaitExpression.expression)
@@ -580,10 +586,11 @@ struct BodyWalker {
                 return held
             }
         }
-        if recording != nil, let expression = Syntax(node).as(ExprSyntax.self), let member = selfMember(expression) {
+        if let expression = Syntax(node).as(ExprSyntax.self), let member = selfMember(expression) {
             if case .unknown = resolver.resolveGetter(expression) {
+                summary.reads.insert(member)
                 // `self.x` is read, and through it `x`; a subscript of it (`x[k]`) is walked by its parent.
-                _ = recording!.record(.read, member: member, at: expression, held: held)
+                _ = recording?.record(.read, member: member, at: expression, held: held)
                 return held
             }
         }
@@ -686,6 +693,19 @@ struct BodyWalker {
                         storeSelf(rebase(stored, receiver: receiver), at: call, viaClosure: captured.viaClosure)
                     } else if let parameter = parameterIndex(expression) {
                         summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+                    }
+                }
+            }
+            if calleeSummary.suspends { summary.suspends = true }
+            // A synchronous, non-releasing helper on `self` (e.g. `isStillPending(id)` or a computed getter):
+            // its member reads propagate to callers and count as current-section reads at the call site.
+            if receiver == "self", !calleeSummary.reads.isEmpty, !calleeSummary.suspends,
+                calleeSummary.releases.isEmpty
+            {
+                summary.reads.formUnion(calleeSummary.reads)
+                if recording != nil, let anchor = call.map(Syntax.init) ?? anchors.last {
+                    for member in calleeSummary.reads.sorted() {
+                        _ = recording!.record(.read, member: member, at: anchor, held: held)
                     }
                 }
             }

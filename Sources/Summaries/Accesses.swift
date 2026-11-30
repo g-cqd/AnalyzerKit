@@ -38,6 +38,10 @@ public struct Access: Hashable, Sendable {
     public let guardedBy: Set<Int>
     /// Whether it is in a `defer` body: it runs when the function leaves.
     public let isDeferred: Bool
+    /// Whether it sits inside a branch that always leaves the function (`guard … else { … }` or `if … { … return }`).
+    /// A write inside an exiting branch runs on a mutually exclusive path from code after the branch, so it can never
+    /// claim state for a later suspension point.
+    public let inExitingBranch: Bool
 }
 
 /// Where a function's sections end: a lock released or an `await`.
@@ -151,6 +155,8 @@ struct AccessRecording {
     var opaqueCalls: [OpaqueCall] = []
     /// Whether the walk is in a `defer` body.
     var inDefer = false
+    /// Nesting depth inside branches that unconditionally exit (`guard … else`, `if … { return/throw }`).
+    var exitingDepth = 0
     var section = 0
     /// The next section's number: sections are numbered in the order they start.
     var nextSection = 1
@@ -184,7 +190,8 @@ struct AccessRecording {
                 dependsOn: kind == .write ? earlier : [],
                 currentDependencies: kind == .write ? dependsOn.subtracting(earlier) : [],
                 guardedBy: kind == .write ? guards.reduce(into: Set<Int>()) { $0.formUnion($1) } : [],
-                isDeferred: inDefer
+                isDeferred: inDefer,
+                inExitingBranch: exitingDepth > 0
             )
         )
         return id

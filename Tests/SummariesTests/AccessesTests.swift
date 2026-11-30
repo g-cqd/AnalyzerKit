@@ -403,4 +403,54 @@ import Testing
         #expect(staleWrites(result, "cache").count == 1)
         #expect(result?.boundaries.map(\.kind) == [.release, .release])
     }
+    @Test func `synchronous helper predicate reads propagate into condition dependencies`() {
+        let source = """
+            actor Queue {
+                private var pending: Set<Int> = []
+                private func isStillPending(_ id: Int) -> Bool { pending.contains(id) }
+                func process(_ id: Int) async {
+                    guard isStillPending(id) else { return }
+                    await work()
+                    guard isStillPending(id) else { return }
+                    pending.remove(id)
+                }
+                private func work() async {}
+            }
+            """
+        let program = Program(sources: [("Q.swift", source)])
+        let summaries = Summaries(program)
+        let helperKey = FunctionKey(type: "Queue", name: "isStillPending", labels: ["_"])
+        #expect(summaries[helperKey]?.reads == ["pending"])
+        #expect(summaries[helperKey]?.suspends == false)
+        let processKey = FunctionKey(type: "Queue", name: "process", labels: ["_"])
+        let process = summaries.accesses(of: processKey, in: program)!
+        let write = process.accesses.first { $0.kind == Access.Kind.write && $0.member == "pending" }!
+        // The post-await `guard isStillPending(id)` records a current-section read of `pending`.
+        #expect(write.currentDependencies.contains { process.accesses[$0].member == "pending" })
+    }
+
+    @Test func `write inside an early-return branch is marked inExitingBranch`() {
+        let source = """
+            actor Cache {
+                private var count = 0
+                func fetch() async {
+                    if count == 0 {
+                        count = 1
+                        return
+                    }
+                    await work()
+                    count = 2
+                }
+                private func work() async {}
+            }
+            """
+        let program = Program(sources: [("C.swift", source)])
+        let fetchKey = FunctionKey(type: "Cache", name: "fetch", labels: [])
+        let fetch = Summaries(program).accesses(of: fetchKey, in: program)!
+        let writes = fetch.accesses.filter { $0.kind == Access.Kind.write }
+        #expect(writes.count == 2)
+        #expect(writes[0].inExitingBranch == true)
+        #expect(writes[1].inExitingBranch == false)
+    }
+
 }

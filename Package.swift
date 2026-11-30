@@ -34,7 +34,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.7.6"),
-        .package(url: "https://github.com/Aemi-Studio/aemi.git", revision: "7aca98cb8cccc833cbfd19f0fee50d29c69df163"),
+        .package(url: "https://github.com/Aemi-Studio/aemi.git", revision: "b5d3d8a9d48515b0036de4da705774b0e602855e"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
         .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
         .package(
@@ -43,9 +43,9 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            revision: "efc7459260bc2d201b4a51bcfc6fdb651ae2e698"
+            revision: "7fdfb6619cf44433eee1e1d5cda3d1d143b3b722"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "4d3fd43b02889f186178801dc599fdb5615bc4ad"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "82c2263308aa43a626281d69a8c20f9760af0263"),
     ],
     targets: [
         .target(
@@ -131,6 +131,7 @@ let package = Package(
             name: "SourceCorpus",
             dependencies: [
                 .product(name: "AemiKernel", package: "aemi"),
+                .product(name: "AemiKernels", package: "aemi"),
                 .product(name: "AemiIO", package: "aemi"),
                 .product(name: "AemiFileSystem", package: "aemi"),
                 .product(name: "AemiRuntime", package: "aemi"),

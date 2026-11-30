@@ -10,6 +10,10 @@ public struct SelfStoreCycle: Hashable, Sendable, Comparable {
     public let hops: [String]
     /// The type each hop is declared in, as resolved from the method's type: `["Owner", "Child"]`.
     public let declaringTypes: [String]
+    /// Intermediate declaring types along the chain that are value types (structs/enums) rather than classes/actors.
+    /// A struct stored on a class holds its strong reference fields inline, so the cycle is still real; callers can
+    /// explain this in diagnostic notes.
+    public let valueTypeHops: [String]
     /// The declared type of the property that keeps `self`, nil when the source does not state it.
     public let keptAs: String?
     /// The retaining primitive (``Retention`` id) when one keeps `self`, owned at the end of `hops`.
@@ -61,6 +65,7 @@ public enum SelfStoreCycles {
                             function: key,
                             hops: hops,
                             declaringTypes: declaring,
+                            valueTypeHops: declaring.dropFirst().filter { !program.referenceTypes.contains($0) },
                             keptAs: retention == nil ? keptAs : nil,
                             retention: retention,
                             viaClosure: info.viaClosure,

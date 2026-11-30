@@ -99,6 +99,14 @@ public struct RegionSelection: Sendable, Equatable {
         guard !region.isEmpty else { return false }
         return region.isSubset(of: include) && !region.intersects(exclude)
     }
+
+    /// Whether `region` was explicitly excluded via `--exclude-regions` (or config `excludeRegions`):
+    /// findings in an excluded region must be dropped completely rather than downgraded to notes.
+    /// Production code (`region.isEmpty`) is never excluded.
+    public func isExcluded(_ region: CodeRegion) -> Bool {
+        guard !region.isEmpty else { return false }
+        return region.intersects(exclude)
+    }
 }
 
 extension CodeRegion {

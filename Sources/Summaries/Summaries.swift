@@ -98,6 +98,12 @@ public struct FunctionSummary: Hashable, Sendable {
     public var condition: Domain?
     /// The lifetimes it acquires and returns to its caller (``Lifetime`` ids).
     public var returnsLifetimes: Set<String> = []
+    /// Stored properties of `self` this function reads (member paths without `self.`), propagated transitively
+    /// through synchronous, non-releasing same-type helpers so condition calls like `if isStillPending(id)` register
+    /// as reads of the underlying state.
+    public var reads: Set<String> = []
+    /// Whether this function executes an `await` directly or calls a function that does.
+    public var suspends = false
     /// Calls its facts depend on that resolve to neither a summarized function nor a primitive: nothing above is
     /// claimed through them, and a rule that needs what they do counts the function as inconclusive.
     public var unresolvedCalls: Int = 0
