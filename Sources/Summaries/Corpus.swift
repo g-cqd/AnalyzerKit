@@ -1,0 +1,330 @@
+import Foundation
+import Primitives
+public import ProjectModel
+import SwiftParser
+import SwiftSyntax
+
+/// A function of the analyzed sources, as calls name it.
+public struct FunctionKey: Hashable, Sendable, Comparable, CustomStringConvertible {
+    /// The fully qualified type it is a member of; nil for a free function.
+    public let type: String?
+    public let name: String
+    /// The declaration's argument labels, `_` for an unlabelled one.
+    public let labels: [String]
+
+    public init(type: String?, name: String, labels: [String]) {
+        self.type = type
+        self.name = name
+        self.labels = labels
+    }
+
+    public var description: String {
+        (type.map { $0 + "." } ?? "") + name + "(" + labels.map { $0 + ":" }.joined() + ")"
+    }
+
+    public static func < (lhs: FunctionKey, rhs: FunctionKey) -> Bool { lhs.description < rhs.description }
+}
+
+/// A function's declaration: its parameters, and the body summaries are computed from.
+struct FunctionDeclaration {
+    struct Parameter {
+        let label: String
+        let name: String
+        /// The declared type, normalized (``TypeName/normalize(_:)``) and resolved; nil when it is a closure type.
+        var type: String?
+        let isClosure: Bool
+        let hasDefault: Bool
+    }
+
+    let key: FunctionKey
+    var parameters: [Parameter]
+    let isStatic: Bool
+    let body: CodeBlockSyntax?
+    let path: String
+}
+
+/// A stored property: its type when the source states it, and for a dispatch queue whether it is serial.
+struct Member {
+    let type: String?
+    /// Whether the property is initialized with a serial dispatch queue (``SerialQueue``): nil when it is not a queue
+    /// or the source does not show which kind.
+    let isSerialQueue: Bool?
+}
+
+/// What the analyzed sources declare: types by fully qualified name, their stored properties, their conformances and
+/// supertypes, and every function with a body. Built once, in the files' sorted order.
+public struct Corpus {
+    var types: Set<String> = []
+    var members: [String: [String: Member]] = [:]
+    var supertypes: [String: [String]] = [:]
+    var functions: [FunctionKey: FunctionDeclaration] = [:]
+    /// Functions of one base name, for overload resolution; sorted.
+    var byName: [String: [FunctionKey]] = [:]
+    /// Keys declared more than once (a redeclaration in another file): ambiguous, so never resolved.
+    var ambiguous: Set<FunctionKey> = []
+
+    /// Collects `sources`, reading the `#if` clauses `conditions` make active (the host platform's by default, with its
+    /// runtimes: a summary follows the code a build compiles, one clause per `#if`).
+    public init(sources: [(path: String, source: String)], conditions: CompilationConditions = CompilationConditions())
+    {
+        for (path, source) in sources.sorted(by: { $0.path < $1.path }) {
+            let collector = DeclarationCollector(path: path)
+            let bytes = Array(source.utf8)
+            let tree = Parser.parse(source: source)
+            if let active = conditions.activeSource(bytes, tree: tree) {
+                collector.walk(Parser.parse(source: String(decoding: active, as: UTF8.self)))
+            } else {
+                collector.walk(tree)
+            }
+            types.formUnion(collector.types)
+            for (type, list) in collector.members {
+                members[type, default: [:]].merge(list) { first, _ in first }
+            }
+            for (type, list) in collector.supertypes { supertypes[type, default: []] += list }
+            for declaration in collector.functions {
+                if functions[declaration.key] != nil {
+                    ambiguous.insert(declaration.key)
+                } else {
+                    functions[declaration.key] = declaration
+                }
+            }
+        }
+        for key in functions.keys.sorted() { byName[key.name, default: []].append(key) }
+        resolveSpelledTypes()
+    }
+
+    /// The type a spelled name means inside `scope` (fully qualified): `Storage` in `Pool` is `Pool.Storage` when the
+    /// sources declare it, else `Storage` from the next scope out, as Swift resolves names. A name no scope declares is
+    /// kept as spelled (a catalog type, another module's).
+    func resolve(_ spelled: String, in scope: String?) -> String {
+        var prefix = scope?.split(separator: ".").map(String.init) ?? []
+        while !prefix.isEmpty {
+            let candidate = (prefix + [spelled]).joined(separator: ".")
+            if types.contains(candidate) { return candidate }
+            prefix.removeLast()
+        }
+        return spelled
+    }
+
+    /// Members', supertypes' and parameters' types, resolved from their declaring scope.
+    private mutating func resolveSpelledTypes() {
+        var resolvedMembers: [String: [String: Member]] = [:]
+        for (type, list) in members {
+            for (name, member) in list {
+                resolvedMembers[type, default: [:]][name] = Member(
+                    type: member.type.map { resolve($0, in: type) },
+                    isSerialQueue: member.isSerialQueue
+                )
+            }
+        }
+        members = resolvedMembers
+        for (type, list) in supertypes {
+            supertypes[type] = list.map {
+                resolve($0, in: type.split(separator: ".").dropLast().joined(separator: "."))
+            }
+        }
+        for (key, declaration) in functions {
+            var resolved = declaration
+            for index in resolved.parameters.indices {
+                resolved.parameters[index].type = resolved.parameters[index].type.map { resolve($0, in: key.type) }
+            }
+            functions[key] = resolved
+        }
+    }
+
+    /// The keys of every function, sorted.
+    public var functionKeys: [FunctionKey] { functions.keys.sorted() }
+
+    /// Whether `type` is `owner`, conforms to it or inherits from it, through the sources and the catalog.
+    func type(_ type: String, matches owner: String) -> Bool {
+        var seen: Set<String> = []
+        var queue = [type]
+        while let next = queue.popLast() {
+            guard seen.insert(next).inserted else { continue }
+            if Catalog.type(next, matches: owner) { return true }
+            queue += supertypes[next] ?? []
+        }
+        return false
+    }
+
+    /// The type of `name` as a member of `type`, through supertypes declared in the sources.
+    func member(_ name: String, of type: String) -> Member? {
+        var seen: Set<String> = []
+        var queue = [type]
+        while let next = queue.first {
+            queue.removeFirst()
+            guard seen.insert(next).inserted else { continue }
+            if let member = members[next]?[name] { return member }
+            queue += supertypes[next] ?? []
+        }
+        return nil
+    }
+}
+
+/// Type spellings reduced to the name a catalog or a declaration uses.
+enum TypeName {
+    /// `NSLock?` → `NSLock`, `Mutex<State>` → `Mutex`, `[Int]` → `Array`, `[K: V]` → `Dictionary`,
+    /// `Swift.Array<T>` → `Array`; nil for a function type, a tuple, `some`/`any` existentials and the like.
+    static func normalize(_ spelled: String) -> String? {
+        var text = spelled.trimmingCharacters(in: .whitespaces)
+        while text.hasSuffix("?") || text.hasSuffix("!") { text.removeLast() }
+        if text.hasPrefix("(") || text.contains("->") || text.hasPrefix("some ") || text.hasPrefix("any ") {
+            return nil
+        }
+        if text.hasPrefix("[") {
+            return text.contains(":") ? "Dictionary" : "Array"
+        }
+        if let open = text.firstIndex(of: "<") { text = String(text[..<open]) }
+        for module in ["Swift.", "Foundation.", "Dispatch.", "os.", "Synchronization."] where text.hasPrefix(module) {
+            text.removeFirst(module.count)
+        }
+        return text.isEmpty ? nil : text
+    }
+}
+
+/// Collects one file's types, stored properties and functions.
+private final class DeclarationCollector: SyntaxVisitor {
+    let path: String
+    var types: Set<String> = []
+    var members: [String: [String: Member]] = [:]
+    var supertypes: [String: [String]] = [:]
+    var functions: [FunctionDeclaration] = []
+    private var stack: [String] = []
+
+    init(path: String) {
+        self.path = path
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    private func enter(_ name: String, inherits: InheritanceClauseSyntax?) {
+        let qualified = stack.last.map { $0 + "." + name } ?? name
+        stack.append(qualified)
+        types.insert(qualified)
+        let inherited = inherits?.inheritedTypes.compactMap { TypeName.normalize($0.type.trimmedDescription) } ?? []
+        if !inherited.isEmpty { supertypes[qualified, default: []] += inherited }
+    }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, inherits: node.inheritanceClause)
+        return .visitChildren
+    }
+    override func visitPost(_ node: ClassDeclSyntax) { stack.removeLast() }
+    override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, inherits: node.inheritanceClause)
+        return .visitChildren
+    }
+    override func visitPost(_ node: ActorDeclSyntax) { stack.removeLast() }
+    override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, inherits: node.inheritanceClause)
+        return .visitChildren
+    }
+    override func visitPost(_ node: StructDeclSyntax) { stack.removeLast() }
+    override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+        enter(node.name.text, inherits: node.inheritanceClause)
+        return .visitChildren
+    }
+    override func visitPost(_ node: EnumDeclSyntax) { stack.removeLast() }
+    override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
+        // An extension adds members to the type it names, which is at file scope: qualified as written.
+        let name = node.extendedType.trimmedDescription.replacingOccurrences(of: " ", with: "")
+        stack.append(TypeName.normalize(name) ?? name)
+        let inherited =
+            node.inheritanceClause?.inheritedTypes.compactMap {
+                TypeName.normalize($0.type.trimmedDescription)
+            } ?? []
+        if !inherited.isEmpty, let type = stack.last { supertypes[type, default: []] += inherited }
+        return .visitChildren
+    }
+    override func visitPost(_ node: ExtensionDeclSyntax) { stack.removeLast() }
+
+    override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        // Stored properties only: a member of a type, not a local of a function or closure.
+        guard let type = stack.last, node.parent?.is(MemberBlockItemSyntax.self) == true else { return .skipChildren }
+        for binding in node.bindings {
+            guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else { continue }
+            let annotated = binding.typeAnnotation.flatMap { TypeName.normalize($0.type.trimmedDescription) }
+            let initializer = binding.initializer?.value
+            let inferred = initializer.flatMap(Self.constructedType)
+            let memberType = annotated ?? inferred
+            members[type, default: [:]][name] = Member(
+                type: memberType,
+                isSerialQueue: memberType == "DispatchQueue" ? initializer.flatMap(Self.isSerialQueue) : nil
+            )
+        }
+        return .skipChildren
+    }
+
+    override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+        let parameters = node.signature.parameterClause.parameters.map { parameter in
+            let typeText = parameter.type.trimmedDescription
+            let isClosure = typeText.contains("->")
+            return FunctionDeclaration.Parameter(
+                label: parameter.firstName.text,
+                name: (parameter.secondName ?? parameter.firstName).text,
+                type: isClosure ? nil : TypeName.normalize(typeText),
+                isClosure: isClosure,
+                hasDefault: parameter.defaultValue != nil
+            )
+        }
+        let isStatic = node.modifiers.contains { ["static", "class"].contains($0.name.text) }
+        functions.append(
+            FunctionDeclaration(
+                key: FunctionKey(type: stack.last, name: node.name.text, labels: parameters.map(\.label)),
+                parameters: parameters,
+                isStatic: isStatic,
+                body: node.body,
+                path: path
+            )
+        )
+        // Nested functions are locals of this one, not members.
+        return .skipChildren
+    }
+
+    /// `T(…)` and `T.init(…)`: the type a call constructs, as spelled; nil for any other expression.
+    static func constructedType(_ expression: ExprSyntax) -> String? {
+        guard let call = expression.as(FunctionCallExprSyntax.self) else {
+            // `DispatchQueue.main` and other catalog constants.
+            if let access = expression.as(MemberAccessExprSyntax.self),
+                let base = access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text,
+                Catalog.serialQueues.contains(where: { queue in
+                    queue.constants.contains { $0.type == base && $0.name == access.declName.baseName.text }
+                })
+            {
+                return base
+            }
+            return nil
+        }
+        if let reference = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+            let name = reference.baseName.text
+            return name.first?.isUppercase == true ? name : nil
+        }
+        if let access = call.calledExpression.as(MemberAccessExprSyntax.self), access.declName.baseName.text == "init",
+            let base = access.base?.as(DeclReferenceExprSyntax.self)?.baseName.text
+        {
+            return base
+        }
+        if let generic = call.calledExpression.as(GenericSpecializationExprSyntax.self),
+            let base = generic.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        {
+            return base
+        }
+        return nil
+    }
+
+    /// Whether a queue initializer makes a serial queue: `DispatchQueue(label:)` without `.concurrent` in its
+    /// `attributes:`, and `DispatchQueue.main`. Nil when the attributes are not literal.
+    static func isSerialQueue(_ expression: ExprSyntax) -> Bool? {
+        if let access = expression.as(MemberAccessExprSyntax.self) {
+            return access.declName.baseName.text == "main" ? true : nil
+        }
+        guard let call = expression.as(FunctionCallExprSyntax.self) else { return nil }
+        guard let attributes = call.arguments.first(where: { $0.label?.text == "attributes" })?.expression else {
+            return true
+        }
+        let text = attributes.trimmedDescription
+        if text.contains("concurrent") { return false }
+        // Literal attributes without `.concurrent`: `.initiallyInactive`, `[]`.
+        let literal = attributes.is(MemberAccessExprSyntax.self) || attributes.is(ArrayExprSyntax.self)
+        return literal ? true : nil
+    }
+}

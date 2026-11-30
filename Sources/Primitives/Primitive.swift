@@ -212,6 +212,26 @@ public struct Confinement: Hashable, Sendable {
     }
 }
 
+/// A call that runs its closure at once with a pointer into a value's storage: the closure's first parameter is that
+/// storage, so a lock taken through the pointer is the value's (`ManagedBuffer.withUnsafeMutablePointerToElements`).
+public struct Projection: Hashable, Sendable {
+    public let id: String
+    public let call: Symbol
+    /// Whose storage the pointer reaches.
+    public let of: Subject
+    /// The part of it, appended to its access path (`elements`, `header`); nil for the value itself.
+    public let part: String?
+    public let citation: String
+
+    public init(_ id: String, call: Symbol, of: Subject, part: String?, citation: String) {
+        self.id = id
+        self.call = call
+        self.of = of
+        self.part = part
+        self.citation = citation
+    }
+}
+
 /// A dispatch queue that runs one block at a time: `DispatchQueue(label:)` without `.concurrent` in its attributes, and
 /// `DispatchQueue.main`. A block it runs with `sync` or `async` excludes the others it runs.
 public struct SerialQueue: Hashable, Sendable {

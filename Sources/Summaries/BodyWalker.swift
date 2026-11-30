@@ -1,0 +1,768 @@
+import Primitives
+import SwiftSyntax
+
+/// What a call resolves to, from the source alone (``Resolver``).
+enum Callee: Equatable {
+    /// A function of the analyzed sources, called on the value at `receiver` (an access path; nil when the receiver
+    /// is not a path, `self` for an implicit or explicit `self`).
+    case function(FunctionKey, receiver: String?)
+    /// A primitive of the catalog, called on the value at `receiver` (nil for a free function).
+    case primitive(Symbol, receiver: String?)
+    /// The closure parameter at this index of the function being summarized.
+    case closureParameter(Int)
+    /// Nothing the source proves.
+    case unknown
+}
+
+/// Syntactic identity: which declaration a name or a call means, only where the source proves it.
+struct Resolver {
+    let corpus: Corpus
+    let declaration: FunctionDeclaration
+    /// Locals bound in the function, by name: their type when stated or constructed.
+    var locals: [String: String?] = [:]
+    /// Names that stand for an access path: a projection's pointer (`lockPtr` → `self.elements`).
+    var aliases: [String: String] = [:]
+
+    var enclosingType: String? { declaration.key.type }
+
+    /// The type of `expression`: `self`, a parameter or local with a stated or constructed type, a stored property of
+    /// a known type, a construction `T(…)`; nil otherwise.
+    func type(of expression: ExprSyntax) -> String? {
+        if let reference = expression.as(DeclReferenceExprSyntax.self) {
+            let name = reference.baseName.text
+            if name == "self" { return enclosingType }
+            if let parameter = declaration.parameters.first(where: { $0.name == name }) { return parameter.type }
+            if let local = locals[name] { return local }
+            if let type = enclosingType { return corpus.member(name, of: type)?.type }
+            return nil
+        }
+        if let access = expression.as(MemberAccessExprSyntax.self), let base = access.base {
+            let name = access.declName.baseName.text
+            if let typeName = base.as(DeclReferenceExprSyntax.self)?.baseName.text, isTypeName(typeName) {
+                // `DispatchQueue.main`: a catalog constant of its own type.
+                let constant = Catalog.serialQueues.contains { queue in
+                    queue.constants.contains { $0.type == typeName && $0.name == name }
+                }
+                return constant ? typeName : nil
+            }
+            guard let baseType = type(of: base) else { return nil }
+            return corpus.member(name, of: baseType)?.type
+        }
+        if let call = expression.as(FunctionCallExprSyntax.self) {
+            if let reference = call.calledExpression.as(DeclReferenceExprSyntax.self),
+                isTypeName(reference.baseName.text)
+            {
+                return reference.baseName.text
+            }
+            return nil
+        }
+        return Self.unwrapped(expression).map { type(of: $0) } ?? nil
+    }
+
+    /// The expression inside `&x`, `x!` and `x?`, which name the same value; nil for any other.
+    static func unwrapped(_ expression: ExprSyntax) -> ExprSyntax? {
+        expression.as(InOutExprSyntax.self)?.expression ?? expression.as(ForceUnwrapExprSyntax.self)?.expression
+            ?? expression.as(OptionalChainingExprSyntax.self)?.expression
+    }
+
+    /// A type name the sources or the catalog declare.
+    func isTypeName(_ name: String) -> Bool {
+        corpus.types.contains(name) || Catalog.symbols.contains { $0.type == name }
+            || Catalog.conformances.values.contains { $0.contains(name) }
+    }
+
+    /// The access path of `expression` from the function: `self`, `self.a.b`, `local:x`, `param:x`; nil otherwise.
+    func path(of expression: ExprSyntax) -> String? {
+        if let reference = expression.as(DeclReferenceExprSyntax.self) {
+            let name = reference.baseName.text
+            if name == "self" { return "self" }
+            if let alias = aliases[name] { return alias }
+            if declaration.parameters.contains(where: { $0.name == name }) { return "param:" + name }
+            if locals[name] != nil { return "local:" + name }
+            if let type = enclosingType, corpus.member(name, of: type) != nil { return "self." + name }
+            return nil
+        }
+        if let access = expression.as(MemberAccessExprSyntax.self), let base = access.base,
+            let basePath = path(of: base)
+        {
+            return basePath + "." + access.declName.baseName.text
+        }
+        return Self.unwrapped(expression).map { path(of: $0) } ?? nil
+    }
+
+    /// The labels of a call as the declaration matches them: each argument's label, `_` for none, then one `_` per
+    /// trailing closure (the declaration's labels decide which parameters they fill).
+    static func labels(of call: FunctionCallExprSyntax) -> (explicit: [String], trailing: Int) {
+        let explicit = call.arguments.map { $0.label?.text ?? "_" }
+        let trailing = (call.trailingClosure == nil ? 0 : 1) + call.additionalTrailingClosures.count
+        return (explicit, trailing)
+    }
+
+    /// Whether a call's labels can fill a declaration's: the explicit ones in order, skipping parameters with defaults,
+    /// then the trailing closures in the last parameters.
+    static func matches(
+        _ call: (explicit: [String], trailing: Int),
+        _ declared: [String],
+        defaults: [Bool]
+    ) -> Bool {
+        let fixed = declared.count - call.trailing
+        guard fixed >= 0 else { return false }
+        var index = 0
+        for label in call.explicit {
+            while index < fixed, declared[index] != label {
+                guard defaults[index] else { return false }
+                index += 1
+            }
+            guard index < fixed else { return false }
+            index += 1
+        }
+        while index < fixed {
+            guard defaults[index] else { return false }
+            index += 1
+        }
+        return true
+    }
+
+    /// What `call` resolves to.
+    func resolve(_ call: FunctionCallExprSyntax) -> Callee {
+        let labels = Self.labels(of: call)
+        if let reference = call.calledExpression.as(DeclReferenceExprSyntax.self) {
+            return resolveBare(reference.baseName.text, labels: labels)
+        }
+        guard let access = call.calledExpression.as(MemberAccessExprSyntax.self), let base = access.base else {
+            return .unknown
+        }
+        let name = access.declName.baseName.text
+        let receiver = path(of: base)
+        // A static member on a type name: `UnsafeMutablePointer<UInt8>.allocate(capacity:)`, `Unmanaged.passRetained`.
+        let typeName =
+            base.as(DeclReferenceExprSyntax.self)?.baseName.text
+            ?? base.as(GenericSpecializationExprSyntax.self)?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        if let typeName, isTypeName(typeName), receiver == nil {
+            if let key = uniqueFunction(type: typeName, name: name, labels: labels) {
+                return .function(key, receiver: nil)
+            }
+            if let symbol = primitive(type: typeName, name: name, labels: labels, isStatic: true) {
+                return .primitive(symbol, receiver: nil)
+            }
+            return .unknown
+        }
+        guard let receiverType = type(of: base) else { return .unknown }
+        if let key = uniqueFunction(type: receiverType, name: name, labels: labels) {
+            return .function(key, receiver: receiver)
+        }
+        if let symbol = primitive(type: receiverType, name: name, labels: labels, isStatic: false) {
+            return .primitive(symbol, receiver: receiver)
+        }
+        return .unknown
+    }
+
+    private func resolveBare(_ name: String, labels: (explicit: [String], trailing: Int)) -> Callee {
+        if let index = declaration.parameters.firstIndex(where: { $0.name == name && $0.isClosure }) {
+            return .closureParameter(index)
+        }
+        // A local or a stored property of that name is a closure value, not a function.
+        if locals[name] != nil { return .unknown }
+        if let type = enclosingType {
+            if corpus.member(name, of: type) != nil { return .unknown }
+            if let key = uniqueFunction(type: type, name: name, labels: labels) {
+                return .function(key, receiver: "self")
+            }
+        }
+        if let key = uniqueFunction(type: nil, name: name, labels: labels) { return .function(key, receiver: nil) }
+        // A catalog free function, unless the sources declare anything of that name.
+        if corpus.byName[name] == nil, let symbol = primitive(type: nil, name: name, labels: labels, isStatic: false) {
+            return .primitive(symbol, receiver: nil)
+        }
+        return .unknown
+    }
+
+    /// The one function of the sources the call can mean; nil for none or several.
+    private func uniqueFunction(type: String?, name: String, labels: (explicit: [String], trailing: Int))
+        -> FunctionKey?
+    {
+        let candidates = (corpus.byName[name] ?? []).filter { key in
+            guard let declaration = corpus.functions[key] else { return false }
+            let sameType: Bool
+            if let type {
+                sameType = key.type.map { corpus.type(type, matches: $0) } ?? false
+            } else {
+                sameType = key.type == nil
+            }
+            return sameType && !corpus.ambiguous.contains(key)
+                && Self.matches(labels, key.labels, defaults: declaration.parameters.map(\.hasDefault))
+        }
+        return candidates.count == 1 ? candidates[0] : nil
+    }
+
+    /// The catalog symbol the call means: same name, a receiver type that matches, labels that fit.
+    private func primitive(
+        type: String?,
+        name: String,
+        labels: (explicit: [String], trailing: Int),
+        isStatic: Bool
+    ) -> Symbol? {
+        let candidates = Catalog.symbols.filter { symbol in
+            guard symbol.name == name, symbol.isStatic == isStatic else { return false }
+            if let type {
+                guard let owner = symbol.type, corpus.type(type, matches: owner) else { return false }
+            } else if symbol.type != nil {
+                return false
+            }
+            guard let declared = symbol.labels else { return true }
+            return Self.matches(labels, declared, defaults: declared.map { _ in true })
+        }
+        return candidates.first
+    }
+}
+
+/// Computes one function's summary from its body, the catalog, and the callees' summaries of the previous round.
+///
+/// The walk is structural: statements in order, branches joined by intersection (what is held on every path), a
+/// `defer` run at the end of its scope, a loop body walked once. Closures passed to calls run where the callee's
+/// summary or the catalog says; other closure literals are not entered.
+struct BodyWalker {
+    let corpus: Corpus
+    let summaries: [FunctionKey: FunctionSummary]
+    var resolver: Resolver
+    var summary = FunctionSummary()
+    /// Whether an effect other than an assertion has happened: a confinement asserted after one does not cover the
+    /// whole body.
+    var acted = false
+    /// What is held at each `return`, for ``FunctionSummary/acquires``.
+    var exits: [[Region]] = []
+
+    static func summarize(
+        _ declaration: FunctionDeclaration,
+        corpus: Corpus,
+        summaries: [FunctionKey: FunctionSummary]
+    ) -> FunctionSummary {
+        var walker = BodyWalker(
+            corpus: corpus,
+            summaries: summaries,
+            resolver: Resolver(corpus: corpus, declaration: declaration)
+        )
+        if let body = declaration.body {
+            let end = walker.walk(body.statements, held: [])
+            walker.exits.append(end)
+            // Held on every path out: left to the caller.
+            var acquired = Set(walker.exits[0])
+            for exit in walker.exits.dropFirst() { acquired.formIntersection(exit) }
+            walker.summary.acquires = acquired
+        }
+        return walker.summary
+    }
+
+    /// Walks statements holding `held`, and returns what is held after them.
+    mutating func walk(_ statements: CodeBlockItemListSyntax, held: [Region]) -> [Region] {
+        var held = held
+        var deferred: [CodeBlockSyntax] = []
+        for item in statements {
+            if let deferStatement = item.item.as(DeferStmtSyntax.self) {
+                deferred.append(deferStatement.body)
+                continue
+            }
+            held = walk(item.item, held: held)
+        }
+        for body in deferred.reversed() { held = walk(body.statements, held: held) }
+        return held
+    }
+
+    private mutating func walk(_ item: CodeBlockItemSyntax.Item, held: [Region]) -> [Region] {
+        if let declaration = item.as(VariableDeclSyntax.self) {
+            var held = held
+            for binding in declaration.bindings {
+                if let value = binding.initializer?.value { held = evaluate(value, held: held) }
+                if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                    let annotated = binding.typeAnnotation.flatMap { TypeName.normalize($0.type.trimmedDescription) }
+                    let constructed = binding.initializer.flatMap { resolver.type(of: $0.value) }
+                    resolver.locals[name] = .some(annotated ?? constructed)
+                }
+            }
+            return held
+        }
+        if let statement = item.as(StmtSyntax.self) { return walk(statement, held: held) }
+        if let expression = item.as(ExprSyntax.self) { return evaluate(expression, held: held) }
+        // `#if`: the inactive clauses were blanked (``Corpus``), so walking every clause walks the active one.
+        if let ifConfig = item.as(IfConfigDeclSyntax.self) {
+            var held = held
+            for clause in ifConfig.clauses {
+                if case .statements(let statements) = clause.elements { held = walk(statements, held: held) }
+            }
+            return held
+        }
+        return held
+    }
+
+    private mutating func walk(_ statement: StmtSyntax, held: [Region]) -> [Region] {
+        if let expression = statement.as(ExpressionStmtSyntax.self) {
+            return walkExpressionStatement(expression.expression, held: held)
+        }
+        if let returnStatement = statement.as(ReturnStmtSyntax.self) {
+            guard let value = returnStatement.expression else {
+                exits.append(held)
+                return held
+            }
+            let after = evaluate(value, held: held)
+            if let id = acquiredLifetime(value) { summary.returnsLifetimes.insert(id) }
+            exits.append(after)
+            return after
+        }
+        if let guardStatement = statement.as(GuardStmtSyntax.self) {
+            var after = held
+            for condition in guardStatement.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+            _ = walk(guardStatement.body.statements, held: after)
+            return after
+        }
+        if let throwStatement = statement.as(ThrowStmtSyntax.self) {
+            return evaluate(throwStatement.expression, held: held)
+        }
+        if let loop = statement.as(ForStmtSyntax.self) {
+            let after = evaluate(loop.sequence, held: held)
+            return intersect(after, walk(loop.body.statements, held: after))
+        }
+        if let loop = statement.as(WhileStmtSyntax.self) {
+            var after = held
+            for condition in loop.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+            return intersect(after, walk(loop.body.statements, held: after))
+        }
+        if let loop = statement.as(RepeatStmtSyntax.self) {
+            let after = walk(loop.body.statements, held: held)
+            return evaluate(loop.condition, held: after)
+        }
+        if let doStatement = statement.as(DoStmtSyntax.self) {
+            var result = walk(doStatement.body.statements, held: held)
+            for clause in doStatement.catchClauses {
+                result = intersect(result, walk(clause.body.statements, held: held))
+            }
+            return result
+        }
+        return held
+    }
+
+    /// An expression used as a statement: `if` and `switch` expressions branch, everything else evaluates.
+    private mutating func walkExpressionStatement(_ expression: ExprSyntax, held: [Region]) -> [Region] {
+        if let ifExpression = expression.as(IfExprSyntax.self) { return walkIf(ifExpression, held: held) }
+        if let switchExpression = expression.as(SwitchExprSyntax.self) {
+            let after = evaluate(switchExpression.subject, held: held)
+            var result: [Region]?
+            for case .switchCase(let switchCase) in switchExpression.cases {
+                let branch = walk(switchCase.statements, held: after)
+                result = result.map { intersect($0, branch) } ?? branch
+            }
+            return result ?? after
+        }
+        return evaluate(expression, held: held)
+    }
+
+    private mutating func walkIf(_ ifExpression: IfExprSyntax, held: [Region]) -> [Region] {
+        var after = held
+        for condition in ifExpression.conditions { after = evaluate(Syntax(condition.condition), held: after) }
+        let then = walk(ifExpression.body.statements, held: after)
+        switch ifExpression.elseBody {
+        case .none: return intersect(after, then)
+        case .codeBlock(let block)?: return intersect(then, walk(block.statements, held: after))
+        case .ifExpr(let nested)?: return intersect(then, walkIf(nested, held: after))
+        }
+    }
+
+    /// Evaluates an expression: its calls in evaluation order (arguments before the call), and assignments.
+    private mutating func evaluate(_ node: some SyntaxProtocol, held: [Region]) -> [Region] {
+        var held = held
+        if let call = Syntax(node).as(FunctionCallExprSyntax.self),
+            let closure = call.calledExpression.as(ClosureExprSyntax.self)
+        {
+            // `{ … }()`: the closure runs here.
+            for argument in call.arguments { held = evaluate(argument.expression, held: held) }
+            let saved = resolver.locals
+            defer { resolver.locals = saved }
+            return walk(closure.statements, held: held)
+        }
+        if let call = Syntax(node).as(FunctionCallExprSyntax.self) {
+            // The arguments of an assertion are what it checks, not effects before it.
+            let actedBefore = acted
+            if let base = call.calledExpression.as(MemberAccessExprSyntax.self)?.base {
+                held = evaluate(base, held: held)
+            }
+            for argument in call.arguments where !argument.expression.is(ClosureExprSyntax.self) {
+                held = evaluate(argument.expression, held: held)
+            }
+            if isConfinementCall(call) || isAssertionName(call) { acted = actedBefore }
+            return apply(call, held: held)
+        }
+        if let sequence = Syntax(node).as(SequenceExprSyntax.self) {
+            let elements = Array(sequence.elements)
+            if elements.count == 3, elements[1].is(AssignmentExprSyntax.self) {
+                held = evaluate(elements[2], held: held)
+                recordStore(target: elements[0], value: elements[2])
+                acted = true
+                return held
+            }
+        }
+        // Closures not passed to a call are values: their bodies run elsewhere.
+        if Syntax(node).is(ClosureExprSyntax.self) { return held }
+        for child in Syntax(node).children(viewMode: .sourceAccurate) {
+            held = evaluate(child, held: held)
+        }
+        return held
+    }
+
+    /// What a resolved call does to the held regions and the summary.
+    private mutating func apply(_ call: FunctionCallExprSyntax, held: [Region]) -> [Region] {
+        let callee = resolver.resolve(call)
+        let closures = closureArguments(of: call)
+        switch callee {
+        case .closureParameter(let index):
+            record(called: index, held: held)
+            acted = true
+            return held
+        case .primitive(let symbol, let receiver):
+            return applyPrimitive(symbol, receiver: receiver, call: call, closures: closures, held: held)
+        case .function(let key, let receiver):
+            guard let calleeSummary = summaries[key] else {
+                // Not summarized yet (an earlier round) or not at all: nothing is claimed through it.
+                summary.unresolvedCalls += 1
+                acted = true
+                return held
+            }
+            // A callee that asserts at its entry, called before anything else, confines this body too; the call is an
+            // effect either way.
+            if !acted, receiver == "self" || receiver == nil {
+                summary.confinement.formUnion(calleeSummary.confinement)
+            }
+            acted = true
+            let arguments = argumentPaths(of: call, key: key)
+            for (position, argument) in closures {
+                guard let regions = calleeSummary.calledClosures[position] else { continue }
+                let inside = held + rebase(regions, receiver: receiver, arguments: arguments).sorted()
+                _ = walkArgument(argument, held: inside)
+            }
+            for (position, argument) in call.arguments.enumerated() {
+                guard let stored = calleeSummary.stores[position], let parameter = parameterIndex(argument.expression)
+                else { continue }
+                summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
+            }
+            // What the callee leaves held, or releases.
+            var after = held + rebase(calleeSummary.acquires, receiver: receiver, arguments: arguments).sorted()
+            for region in rebase(calleeSummary.releases, receiver: receiver, arguments: arguments).sorted() {
+                after = release(region, from: after)
+            }
+            return after
+        case .unknown:
+            // `.onQueue(q)`, `.init(…)`: an implicit member constructs a value; no effect is claimed for it.
+            let implicitMember =
+                call.calledExpression.as(MemberAccessExprSyntax.self)?.base == nil
+                && call.calledExpression.is(MemberAccessExprSyntax.self)
+            if !implicitMember { summary.unresolvedCalls += 1 }
+            if !isAssertion(call), !implicitMember { acted = true }
+            return held
+        }
+    }
+
+    private mutating func applyPrimitive(
+        _ symbol: Symbol,
+        receiver: String?,
+        call: FunctionCallExprSyntax,
+        closures: [(Int, ExprSyntax)],
+        held: [Region]
+    ) -> [Region] {
+        // Confinement: an assertion before any other effect confines the whole body.
+        if let confinement = Catalog.confinements.first(where: { $0.call == symbol }) {
+            if !acted, let domain = domain(confinement.to, call: call, receiver: receiver) {
+                summary.confinement.insert(domain)
+            }
+            return held
+        }
+        acted = true
+        // Mutual exclusion.
+        for exclusion in Catalog.exclusions {
+            guard let lockPath = lockPath(exclusion.lock, call: call, receiver: receiver) else { continue }
+            let region = Region(path: lockPath, primitive: exclusion.id)
+            if exclusion.acquire.contains(symbol) { return held + [region] }
+            if exclusion.release.contains(symbol) { return release(region, from: held) }
+            if exclusion.scoped.contains(symbol) {
+                var after = held
+                for (_, argument) in closures { after = walkArgument(argument, held: held + [region]) }
+                return release(region, from: after)
+            }
+        }
+        // A pointer into a value's storage, given to the closure: its parameter is that storage.
+        if let projection = Catalog.projections.first(where: { $0.call == symbol }) {
+            let base: String?
+            switch projection.of {
+            case .receiver: base = receiver
+            default: base = argument(projection.of, of: call).flatMap { resolver.path(of: $0) }
+            }
+            let projected = base.map { path in projection.part.map { path + "." + $0 } ?? path }
+            var after = held
+            for (_, argument) in closures {
+                after = walkArgument(argument, held: held, firstParameterPath: projected)
+            }
+            return after
+        }
+        // A block run on a serial queue: `sync` now, `async` later; both inside the queue's region.
+        for queue in Catalog.serialQueues where queue.runs.contains(symbol) {
+            guard let receiver, isSerialQueue(receiver) else { break }
+            let region = Region(path: receiver, primitive: queue.id)
+            if symbol.name == "sync" {
+                var after = held
+                for (_, argument) in closures { after = walkArgument(argument, held: held + [region]) }
+                return release(region, from: after)
+            }
+            return held
+        }
+        // Retention: a parameter handed to a retaining primitive is kept by its owner.
+        for retention in Catalog.retentions where retention.call == symbol {
+            guard let argument = argument(retention.retained, of: call), let parameter = parameterIndex(argument)
+            else { continue }
+            let owner: String
+            switch retention.owner {
+            case .receiver: owner = receiver ?? "unknown"
+            case .process: owner = "process"
+            default: owner = "result"
+            }
+            summary.stores[parameter, default: []].insert(.retained(id: retention.id, owner: owner))
+        }
+        return held
+    }
+
+    // MARK: - Pieces
+
+    private mutating func record(called index: Int, held: [Region]) {
+        let regions = Set(held)
+        if let existing = summary.calledClosures[index] {
+            summary.calledClosures[index] = existing.intersection(regions)
+        } else {
+            summary.calledClosures[index] = regions
+        }
+    }
+
+    /// A closure argument runs: a literal is walked; a closure parameter passed on is called there. Returns what is held
+    /// after it. `firstParameterPath` is the access path the closure's first parameter stands for (a projection).
+    private mutating func walkArgument(
+        _ argument: ExprSyntax,
+        held: [Region],
+        firstParameterPath: String? = nil
+    ) -> [Region] {
+        if let closure = argument.as(ClosureExprSyntax.self) {
+            let savedLocals = resolver.locals
+            let savedAliases = resolver.aliases
+            defer {
+                resolver.locals = savedLocals
+                resolver.aliases = savedAliases
+            }
+            if let firstParameterPath, let name = Self.firstParameterName(of: closure) {
+                resolver.aliases[name] = firstParameterPath
+            }
+            return walk(closure.statements, held: held)
+        }
+        if let index = parameterIndex(argument), resolver.declaration.parameters[index].isClosure {
+            record(called: index, held: held)
+        }
+        return held
+    }
+
+    /// The name of a closure's first parameter: `{ lockPtr in … }`, `{ (lockPtr) in … }`, `$0`.
+    private static func firstParameterName(of closure: ClosureExprSyntax) -> String? {
+        guard let signature = closure.signature else { return "$0" }
+        switch signature.parameterClause {
+        case .simpleInput(let list)?: return list.first?.name.text
+        case .parameterClause(let clause)?: return clause.parameters.first.map { ($0.secondName ?? $0.firstName).text }
+        case nil: return "$0"
+        }
+    }
+
+    /// Releases `region`: the last hold of it, or, when none is held, a release of the caller's.
+    private mutating func release(_ region: Region, from held: [Region]) -> [Region] {
+        var remaining = held
+        if let index = remaining.lastIndex(of: region) {
+            remaining.remove(at: index)
+        } else {
+            summary.releases.insert(region)
+        }
+        return remaining
+    }
+
+    /// The access paths of a call's arguments, by the callee's parameter names: what a callee's `param:` paths mean
+    /// here.
+    private func argumentPaths(of call: FunctionCallExprSyntax, key: FunctionKey) -> [String: String] {
+        guard let declaration = corpus.functions[key] else { return [:] }
+        var paths: [String: String] = [:]
+        var index = 0
+        for argument in call.arguments {
+            while index < declaration.parameters.count {
+                let parameter = declaration.parameters[index]
+                index += 1
+                if parameter.label == (argument.label?.text ?? "_") {
+                    if let path = resolver.path(of: argument.expression) { paths[parameter.name] = path }
+                    break
+                }
+            }
+        }
+        return paths
+    }
+
+    /// The closure arguments of a call, by the parameter position they fill (trailing closures last).
+    private func closureArguments(of call: FunctionCallExprSyntax) -> [(Int, ExprSyntax)] {
+        var result: [(Int, ExprSyntax)] = []
+        for (position, argument) in call.arguments.enumerated() {
+            if argument.expression.is(ClosureExprSyntax.self)
+                || parameterIndex(argument.expression).map({
+                    resolver.declaration.parameters[$0].isClosure
+                }) == true
+            {
+                result.append((position, argument.expression))
+            }
+        }
+        var position = call.arguments.count
+        if let trailing = call.trailingClosure {
+            result.append((position, ExprSyntax(trailing)))
+            position += 1
+        }
+        for additional in call.additionalTrailingClosures {
+            result.append((position, ExprSyntax(additional.closure)))
+            position += 1
+        }
+        return result
+    }
+
+    private func parameterIndex(_ expression: ExprSyntax) -> Int? {
+        guard let name = expression.as(DeclReferenceExprSyntax.self)?.baseName.text,
+            resolver.locals[name] == nil
+        else { return nil }
+        return resolver.declaration.parameters.firstIndex { $0.name == name }
+    }
+
+    private func argument(_ subject: Subject, of call: FunctionCallExprSyntax) -> ExprSyntax? {
+        switch subject {
+        case .argument(let index):
+            let arguments = Array(call.arguments)
+            if index < arguments.count { return arguments[index].expression }
+            return index == arguments.count ? call.trailingClosure.map(ExprSyntax.init) : nil
+        case .labeled(let label):
+            if let labelled = call.arguments.first(where: { $0.label?.text == label }) { return labelled.expression }
+            return call.trailingClosure.map(ExprSyntax.init)
+        default:
+            return nil
+        }
+    }
+
+    private func lockPath(_ subject: Subject, call: FunctionCallExprSyntax, receiver: String?) -> String? {
+        switch subject {
+        case .receiver: return receiver
+        case .argument, .labeled: return argument(subject, of: call).flatMap { resolver.path(of: $0) }
+        default: return nil
+        }
+    }
+
+    private func domain(_ domain: Confinement.Domain, call: FunctionCallExprSyntax, receiver: String?) -> Domain? {
+        switch domain {
+        case .main: return .main
+        case .queue(let subject):
+            // `.onQueue(q)` and `.onQueueAsBarrier(q)` name the queue; `.notOnQueue(q)` confines to nothing.
+            guard let condition = argument(subject, of: call)?.as(FunctionCallExprSyntax.self),
+                let name = condition.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text,
+                ["onQueue", "onQueueAsBarrier"].contains(name), let queue = condition.arguments.first?.expression
+            else { return nil }
+            return resolver.path(of: queue).map(Domain.queue)
+        case .actor: return receiver.map(Domain.actor)
+        case .lockOwner(let subject): return lockPath(subject, call: call, receiver: receiver).map(Domain.lockOwner)
+        }
+    }
+
+    private func isSerialQueue(_ path: String) -> Bool {
+        guard path.hasPrefix("self."), let type = resolver.enclosingType else { return false }
+        let name = String(path.dropFirst("self.".count))
+        guard !name.contains(".") else { return false }
+        return corpus.member(name, of: type)?.isSerialQueue == true
+    }
+
+    /// Whether `call` resolves to a catalog confinement assertion.
+    private func isConfinementCall(_ call: FunctionCallExprSyntax) -> Bool {
+        guard case .primitive(let symbol, _) = resolver.resolve(call) else { return false }
+        return Catalog.confinements.contains { $0.call == symbol }
+    }
+
+    /// Whether `call` is the standard library's `precondition` or `assert`, which the sources do not redeclare.
+    private func isAssertionName(_ call: FunctionCallExprSyntax) -> Bool {
+        guard let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text else { return false }
+        return ["precondition", "assert"].contains(name) && corpus.byName[name] == nil
+    }
+
+    /// `precondition(…)` and `assert(…)`: a check, not an effect; and the condition they test, when it is a catalog
+    /// confinement (`Thread.isMainThread`), confines like a call.
+    private mutating func isAssertion(_ call: FunctionCallExprSyntax) -> Bool {
+        guard let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
+            ["precondition", "assert"].contains(name), corpus.byName[name] == nil
+        else { return false }
+        if !acted, let condition = call.arguments.first?.expression.as(MemberAccessExprSyntax.self),
+            condition.base?.as(DeclReferenceExprSyntax.self)?.baseName.text == "Thread",
+            condition.declName.baseName.text == "isMainThread"
+        {
+            summary.confinement.insert(.main)
+        }
+        return true
+    }
+
+    /// `x = p`, `self.x.y = p`, `self.handlers[k] = p`: a parameter stored into a member.
+    private mutating func recordStore(target: ExprSyntax, value: ExprSyntax) {
+        guard let parameter = parameterIndex(value) else { return }
+        var target = target
+        if let subscriptCall = target.as(SubscriptCallExprSyntax.self) { target = subscriptCall.calledExpression }
+        guard let path = resolver.path(of: target), path.hasPrefix("self.") else { return }
+        summary.stores[parameter, default: []].insert(.member(path))
+    }
+
+    /// The lifetime an expression acquires: a catalog acquisition whose result holds it.
+    private func acquiredLifetime(_ expression: ExprSyntax) -> String? {
+        var expression = expression
+        if let tryExpression = expression.as(TryExprSyntax.self) { expression = tryExpression.expression }
+        guard let call = expression.as(FunctionCallExprSyntax.self),
+            case .primitive(let symbol, _) = resolver.resolve(call)
+        else { return nil }
+        return Catalog.lifetimes.first { $0.held == .result && !$0.endsOnDeinit && $0.acquire.contains(symbol) }?.id
+    }
+
+    /// Paths of a callee, which start at its `self` or at one of its parameters, as seen from here: through `receiver`,
+    /// or the argument given for that parameter.
+    private func rebase(_ regions: Set<Region>, receiver: String?, arguments: [String: String] = [:]) -> Set<Region> {
+        Set(
+            regions.compactMap { region in
+                let path: String?
+                if region.path.hasPrefix("param:") {
+                    let rest = region.path.dropFirst("param:".count)
+                    let name = rest.split(separator: ".", maxSplits: 1).first.map(String.init) ?? String(rest)
+                    path = arguments[name].map { $0 + rest.dropFirst(name.count) }
+                } else {
+                    path = rebase(region.path, receiver: receiver)
+                }
+                return path.map { Region(path: $0, primitive: region.primitive) }
+            }
+        )
+    }
+
+    private func rebase(_ stored: Set<Storage>, receiver: String?) -> Set<Storage> {
+        Set(
+            stored.compactMap { storage in
+                switch storage {
+                case .member(let path): return rebase(path, receiver: receiver).map(Storage.member)
+                case .retained(let id, let owner):
+                    return .retained(
+                        id: id,
+                        owner: owner == "process" ? owner : rebase(owner, receiver: receiver) ?? "unknown"
+                    )
+                }
+            }
+        )
+    }
+
+    private func rebase(_ path: String, receiver: String?) -> String? {
+        guard path == "self" || path.hasPrefix("self.") else { return nil }
+        guard let receiver else { return nil }
+        return receiver + path.dropFirst("self".count)
+    }
+
+    private func intersect(_ lhs: [Region], _ rhs: [Region]) -> [Region] {
+        lhs.filter { rhs.contains($0) }
+    }
+}

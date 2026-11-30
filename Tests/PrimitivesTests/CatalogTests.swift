@@ -7,7 +7,7 @@ import Testing
     @Test func `every entry has a unique id and cites an https source`() {
         let ids =
             Catalog.lifetimes.map(\.id) + Catalog.retentions.map(\.id) + Catalog.exclusions.map(\.id)
-            + Catalog.serialQueues.map(\.id) + Catalog.confinements.map(\.id)
+            + Catalog.serialQueues.map(\.id) + Catalog.confinements.map(\.id) + Catalog.projections.map(\.id)
         #expect(Set(ids).count == ids.count)
         let citations =
             Catalog.lifetimes.map(\.citation) + Catalog.retentions.map(\.citation)
@@ -50,5 +50,17 @@ import Testing
         let handle = Catalog.lifetimes.first { $0.id == "file-handle" }
         #expect(handle?.endsOnDeinit == true)
         #expect(Catalog.lifetimes.filter(\.endsOnDeinit).map(\.id) == ["file-handle"])
+    }
+
+    @Test func `every member a lifetime, retention or exclusion names is typed: no name matches any receiver`() {
+        var members: [Symbol] = []
+        for entry in Catalog.lifetimes { members += entry.acquire + entry.release }
+        for entry in Catalog.retentions { members += [entry.call] + entry.until }
+        for entry in Catalog.exclusions { members += entry.acquire + entry.release + entry.scoped }
+        // A free function has no type and is called bare; every other symbol names its type.
+        let untypedMembers = members.filter { $0.type == nil && $0.isStatic }
+        #expect(untypedMembers.isEmpty)
+        #expect(Catalog.type("NSRecursiveLock", matches: "NSLocking"))
+        #expect(!Catalog.type("Mutex", matches: "NSLocking"))
     }
 }

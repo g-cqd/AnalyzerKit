@@ -28,6 +28,7 @@ let package = Package(
         .library(name: "ControlFlow", targets: ["ControlFlow"]),
         .library(name: "SymbolFacts", targets: ["SymbolFacts"]),
         .library(name: "Primitives", targets: ["Primitives"]),
+        .library(name: "Summaries", targets: ["Summaries"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
@@ -168,6 +169,22 @@ let package = Package(
         // What the platform documents about the calls no project's source shows (SDK, standard library).
         .target(name: "Primitives", swiftSettings: strictSwiftSettings),
         .testTarget(name: "PrimitivesTests", dependencies: ["Primitives"], swiftSettings: strictSwiftSettings),
+        // What each function does, reduced to primitives, to a fixpoint (ADR-0034).
+        .target(
+            name: "Summaries",
+            dependencies: [
+                "Primitives",
+                "ProjectModel",
+                .product(name: "SwiftSyntax", package: "swift-syntax"),
+                .product(name: "SwiftParser", package: "swift-syntax"),
+            ],
+            swiftSettings: strictSwiftSettings
+        ),
+        .testTarget(
+            name: "SummariesTests",
+            dependencies: ["Summaries", "Primitives"],
+            swiftSettings: strictSwiftSettings
+        ),
         .target(
             name: "SymbolFacts",
             dependencies: [

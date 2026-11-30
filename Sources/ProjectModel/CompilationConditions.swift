@@ -33,12 +33,16 @@ public struct CompilationConditions: Sendable, Hashable {
         if !platforms.isEmpty {
             // `os(OSX)` is the older spelling of `os(macOS)`.
             configuration.targetOSs = platforms.contains("macOS") ? platforms.union(["OSX"]) : platforms
+            let apple = !platforms.isDisjoint(with: ["macOS", "iOS", "tvOS", "watchOS", "visionOS"])
+            configuration.targetRuntimes = apple ? ["_ObjC", "_multithreaded"] : ["_Native", "_multithreaded"]
             return configuration
         }
         #if os(macOS)
             configuration.targetOSs = ["macOS", "OSX"]
+            configuration.targetRuntimes = ["_ObjC", "_multithreaded"]
         #elseif os(Linux)
             configuration.targetOSs = ["Linux"]
+            configuration.targetRuntimes = ["_Native", "_multithreaded"]
         #endif
         return configuration
     }

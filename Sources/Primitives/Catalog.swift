@@ -22,7 +22,12 @@ public enum Catalog {
                 ),
             ],
             held: .result,
-            release: [Symbol(nil, "deallocate", labels: [])],
+            release: [
+                Symbol("UnsafeMutablePointer", "deallocate", labels: []),
+                Symbol("UnsafeMutableBufferPointer", "deallocate", labels: []),
+                Symbol("UnsafeMutableRawPointer", "deallocate", labels: []),
+                Symbol("UnsafeMutableRawBufferPointer", "deallocate", labels: []),
+            ],
             released: .receiver,
             citation: "https://developer.apple.com/documentation/swift/unsafemutablepointer/allocate(capacity:)"
         ),
@@ -30,7 +35,9 @@ public enum Catalog {
             "unmanaged-retain",
             acquire: [Symbol("Unmanaged", "passRetained", labels: ["_"], isStatic: true)],
             held: .result,
-            release: [Symbol(nil, "release", labels: []), Symbol(nil, "takeRetainedValue", labels: [])],
+            release: [
+                Symbol("Unmanaged", "release", labels: []), Symbol("Unmanaged", "takeRetainedValue", labels: []),
+            ],
             released: .receiver,
             citation: "https://developer.apple.com/documentation/swift/unmanaged/passretained(_:)"
         ),
@@ -353,6 +360,41 @@ public enum Catalog {
         )
     ]
 
+    // MARK: - Projections
+
+    public static let projections: [Projection] = [
+        Projection(
+            "managed-buffer-elements",
+            call: Symbol("ManagedBuffer", "withUnsafeMutablePointerToElements", labels: ["_"]),
+            of: .receiver,
+            part: "elements",
+            citation:
+                "https://developer.apple.com/documentation/swift/managedbuffer/withunsafemutablepointertoelements(_:)"
+        ),
+        Projection(
+            "managed-buffer-header",
+            call: Symbol("ManagedBuffer", "withUnsafeMutablePointerToHeader", labels: ["_"]),
+            of: .receiver,
+            part: "header",
+            citation:
+                "https://developer.apple.com/documentation/swift/managedbuffer/withunsafemutablepointertoheader(_:)"
+        ),
+        Projection(
+            "pointer-to-value",
+            call: .function("withUnsafeMutablePointer", labels: ["to", "_"]),
+            of: .labeled("to"),
+            part: nil,
+            citation: "https://developer.apple.com/documentation/swift/withunsafemutablepointer(to:_:)-8jdmj"
+        ),
+        Projection(
+            "raw-pointer-to-value",
+            call: .function("withUnsafeMutableBytes", labels: ["of", "_"]),
+            of: .labeled("of"),
+            part: nil,
+            citation: "https://developer.apple.com/documentation/swift/withunsafemutablebytes(of:_:)-4oxx2"
+        ),
+    ]
+
     // MARK: - Confinement
 
     public static let confinements: [Confinement] = [
@@ -466,6 +508,24 @@ public enum Catalog {
         )
     }
 
+    /// The platform types that conform to a protocol the catalog names a member of: a call on a value of one of them
+    /// matches the protocol's entry. A project's own type matches when it declares the conformance or inherits from one
+    /// of these.
+    public static let conformances: [String: Set<String>] = [
+        "NSLocking": ["NSLock", "NSRecursiveLock", "NSCondition", "NSConditionLock"],
+        "DispatchSourceProtocol": [
+            "DispatchSourceTimer", "DispatchSourceRead", "DispatchSourceWrite", "DispatchSourceSignal",
+            "DispatchSourceProcess", "DispatchSourceFileSystemObject", "DispatchSourceMemoryPressure",
+            "DispatchSourceUserDataAdd", "DispatchSourceUserDataOr", "DispatchSourceUserDataReplace",
+        ],
+        "Actor": ["MainActor"],
+    ]
+
+    /// Whether a value of `type` can be the receiver of a member of `owner` (the same type, or a conformance above).
+    public static func type(_ type: String, matches owner: String) -> Bool {
+        type == owner || conformances[owner]?.contains(type) == true
+    }
+
     /// Every symbol the catalog names, sorted: what a rule checks a call against first.
     public static let symbols: [Symbol] = {
         var all: Set<Symbol> = []
@@ -474,6 +534,7 @@ public enum Catalog {
         for entry in exclusions { all.formUnion(entry.acquire + entry.release + entry.scoped) }
         for entry in serialQueues { all.formUnion(entry.initializers + entry.constants + entry.runs) }
         for entry in confinements { all.insert(entry.call) }
+        for entry in projections { all.insert(entry.call) }
         return all.sorted()
     }()
 
