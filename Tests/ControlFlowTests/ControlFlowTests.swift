@@ -88,11 +88,38 @@ extension ControlFlowGraph {
         #expect(route.filter { g.nodes[$0].isDeferred }.map { g.nodes[$0].line } == [3, 2])
     }
 
+    @Test func `each clause of a statement-level #if is a path, and its defer runs when it returns`() {
+        let g = graph(
+            "func f() -> Int {\n #if os(Windows)\n let p = make()\n defer { free(p) }\n return 1\n #else\n return 2\n #endif\n}"
+        )
+        #expect(!g.reaches(.fellOff), "both clauses return")
+        let routes = g.nodes.filter { $0.syntax?.is(ReturnStmtSyntax.self) == true }.map(\.line).sorted()
+        #expect(routes == [5, 7])
+        let windows = g.path(from: g.entry, to: g.nodes.first { $0.line == 5 }!.id)!
+        #expect(windows.map { g.nodes[$0].line }.filter { $0 > 0 }.contains(3))
+        // The defer runs on the way out of the first clause, and not on the second's.
+        let deferred = g.nodes.filter(\.isDeferred).map(\.line)
+        #expect(deferred == [4])
+    }
+
+    @Test func `an #if without #else can be skipped, and a defer a clause falls through from is kept`() {
+        let skip = graph("func f() {\n #if DEBUG\n log()\n #endif\n work()\n}")
+        #expect(skip.lines(to: .fellOff) == [5])
+        let kept = graph("func f() {\n #if DEBUG\n let p = make()\n defer { free(p) }\n #endif\n work()\n}")
+        let route = kept.path(from: kept.entry, to: kept.exit(.fellOff)!)!
+        #expect(route.contains { kept.nodes[$0].isDeferred })
+    }
+
     @Test func `a do with a catch-all stops a throw and one without passes it on`() {
         let caught = graph("func f() throws {\n do {\n  try a()\n } catch {\n  recover()\n }\n}")
         #expect(!caught.reaches(.threw) && caught.reaches(.fellOff))
         let partial = graph("func f() throws {\n do {\n  try a()\n } catch let e as E {\n  recover()\n }\n}")
         #expect(partial.reaches(.threw))
+        // Every error bridges to NSError and is an Error: those casts cannot fail.
+        for pattern in ["let e as NSError", "let error as Error", "is NSError", "_ as any Error"] {
+            let all = graph("func f() throws {\n do {\n  try a()\n } catch \(pattern) {\n  recover()\n }\n}")
+            #expect(!all.reaches(.threw), "\(pattern)")
+        }
     }
 
     @Test(arguments: ["catch let error", "catch var error", "catch _", "catch let _"])

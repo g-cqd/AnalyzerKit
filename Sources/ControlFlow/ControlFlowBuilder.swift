@@ -183,6 +183,9 @@ struct ControlFlowBuilder {
         if depth > Self.maximumDepth { return simple(item.item, after: opens) }
         switch item.item {
         case .decl(let declaration):
+            if let configuration = declaration.as(IfConfigDeclSyntax.self) {
+                return lowerIfConfig(configuration, after: opens)
+            }
             return simple(declaration, after: opens)
         case .expr(let expression):
             return lowerExpression(expression, after: opens)
@@ -244,6 +247,36 @@ struct ControlFlowBuilder {
         if let node = statement.as(FallThroughStmtSyntax.self) { return lowerFallthrough(node, after: opens) }
         if let node = statement.as(ContinueStmtSyntax.self) { return lowerContinue(node, after: opens) }
         return simple(statement, after: opens)
+    }
+
+    /// A statement-level `#if`: each clause is a path of its own, as no single build compiles more than one, and a
+    /// missing `#else` is an empty one. A clause opens no scope: its `defer`s run when the enclosing scope ends. One that
+    /// a clause registers and then falls through from is kept for every path after the `#if`, which runs it on paths
+    /// that never registered it rather than dropping it from the one that did. (It was one opaque step: an acquisition,
+    /// its `defer` and a `return` inside a clause were a single node that released before it acquired.)
+    private mutating func lowerIfConfig(_ node: IfConfigDeclSyntax, after opens: [Open]) -> [Open] {
+        var bodies: [CodeBlockItemListSyntax] = []
+        for clause in node.clauses {
+            switch clause.elements {
+            case .statements(let statements)?: bodies.append(statements)
+            case nil: bodies.append(CodeBlockItemListSyntax([]))
+            default: return simple(node, after: opens)
+            }
+        }
+        if node.clauses.last?.poundKeyword.tokenKind != .poundElse { bodies.append(CodeBlockItemListSyntax([])) }
+        let fork = makeNode(.join, syntax: nil, line: 0)
+        connect(opens, to: fork)
+        let registered = scopes[scopes.count - 1].defers
+        var kept: [CodeBlockSyntax] = []
+        var ends: [Open] = []
+        for body in bodies {
+            scopes[scopes.count - 1].defers = registered
+            let end = lowerItems(body, after: [Open(node: fork, kind: .next)])
+            if !end.isEmpty { kept += scopes[scopes.count - 1].defers.dropFirst(registered.count) }
+            ends += end
+        }
+        scopes[scopes.count - 1].defers = registered + kept
+        return ends
     }
 
     private mutating func simple(_ syntax: some SyntaxProtocol, after opens: [Open]) -> [Open] {
@@ -404,7 +437,39 @@ struct ControlFlowBuilder {
     /// (`let error`, `var e`, `_`, `let _`) with no `where`. A type, a case or a condition matches only some errors.
     static func catchesEverything(_ clause: CatchClauseSyntax) -> Bool {
         clause.catchItems.isEmpty
-            || clause.catchItems.contains { item in item.whereClause == nil && bindsOnly(item.pattern) }
+            || clause.catchItems.contains { item in
+                item.whereClause == nil && (bindsOnly(item.pattern) || castsToAnyError(item.pattern))
+            }
+    }
+
+    /// The types every thrown error is: `Error` itself, and `NSError`, which any error bridges to.
+    private static let errorTypes: Set<String> = [
+        "Error", "any Error", "Swift.Error", "any Swift.Error", "NSError", "Foundation.NSError",
+    ]
+
+    /// `let error as NSError`, `is Error`: a cast no thrown error fails, so the clause catches everything.
+    private static func castsToAnyError(_ pattern: PatternSyntax?) -> Bool {
+        guard let pattern else { return false }
+        if let binding = pattern.as(ValueBindingPatternSyntax.self) { return castsToAnyError(binding.pattern) }
+        if let check = pattern.as(IsTypePatternSyntax.self) {
+            return errorTypes.contains(check.type.trimmedDescription)
+        }
+        guard let expression = pattern.as(ExpressionPatternSyntax.self)?.expression else { return false }
+        func binds(_ bound: ExprSyntax) -> Bool {
+            bound.is(PatternExprSyntax.self) || bound.is(DiscardAssignmentExprSyntax.self)
+                || bound.is(DeclReferenceExprSyntax.self)
+        }
+        if let cast = expression.as(AsExprSyntax.self) {
+            return cast.questionOrExclamationMark == nil && errorTypes.contains(cast.type.trimmedDescription)
+                && binds(cast.expression)
+        }
+        // As parsed, before operators are folded: `e`, `as`, `NSError`.
+        guard let elements = expression.as(SequenceExprSyntax.self)?.elements, elements.count == 3 else { return false }
+        let parts = Array(elements)
+        guard let cast = parts[1].as(UnresolvedAsExprSyntax.self), cast.questionOrExclamationMark == nil,
+            let type = parts[2].as(TypeExprSyntax.self)?.type
+        else { return false }
+        return errorTypes.contains(type.trimmedDescription) && binds(parts[0])
     }
 
     private static func bindsOnly(_ pattern: PatternSyntax?) -> Bool {
