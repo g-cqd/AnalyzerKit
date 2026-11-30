@@ -529,7 +529,7 @@ struct BodyWalker {
         if let awaitExpression = Syntax(node).as(AwaitExprSyntax.self) {
             held = evaluate(awaitExpression.expression, held: held)
             // The function may be suspended here: another task can run before what follows.
-            recording?.boundary(.suspension, at: awaitExpression)
+            recording?.boundary(.suspension, at: awaitExpression, detail: awaitExpression.expression)
             return held
         }
         if let sequence = Syntax(node).as(SequenceExprSyntax.self) {
@@ -651,7 +651,7 @@ struct BodyWalker {
                     acted = true
                     // The callee releases what it held over the closure when the closure returns: a boundary here,
                     // as for a catalog `withLock`.
-                    if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call) }
+                    if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call, detail: call) }
                 }
                 for (position, argument) in call.arguments.enumerated() {
                     guard let stored = calleeSummary.stores[position],
@@ -806,7 +806,7 @@ struct BodyWalker {
 
     /// Releases `region`: the last hold of it, or, when none is held, a release of the caller's.
     private mutating func release(_ region: Region, from held: [Region]) -> [Region] {
-        if recording != nil, let anchor = currentAnchor { recording!.boundary(.release, at: anchor) }
+        if recording != nil, let anchor = currentAnchor { recording!.boundary(.release, at: anchor, detail: anchor) }
         var remaining = held
         if let index = remaining.lastIndex(of: region) {
             remaining.remove(at: index)

@@ -49,6 +49,8 @@ public struct SectionBoundary: Hashable, Sendable {
     public let section: Int
     /// The section it was reached from.
     public let parent: Int
+    /// What ends the section, shortened: the awaited expression (`fetch()`), or the call that releases.
+    public let detail: String
 }
 
 extension FunctionAccesses {
@@ -192,11 +194,19 @@ struct AccessRecording {
         opaqueCalls.append(OpaqueCall(after: accesses.count, line: line))
     }
 
-    mutating func boundary(_ kind: SectionBoundary.Kind, at node: some SyntaxProtocol) {
+    mutating func boundary(_ kind: SectionBoundary.Kind, at node: some SyntaxProtocol, detail: some SyntaxProtocol) {
         let line = converter.location(for: node.positionAfterSkippingLeadingTrivia).line
-        boundaries.append(SectionBoundary(kind: kind, line: line, section: nextSection, parent: section))
+        boundaries.append(
+            SectionBoundary(kind: kind, line: line, section: nextSection, parent: section, detail: Self.short(detail))
+        )
         section = nextSection
         nextSection += 1
+    }
+
+    /// An expression on one line, at most 40 characters.
+    static func short(_ node: some SyntaxProtocol) -> String {
+        let text = node.trimmedDescription.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.count > 40 ? String(text.prefix(39)) + "…" : text
     }
 
     /// The reads a write executed now depends on through control: enclosing conditions and earlier guards.
