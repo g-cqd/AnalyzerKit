@@ -201,11 +201,17 @@ public struct Program {
 
     /// Each type with every supertype and conformance the sources declare for it, transitively; computed once.
     private(set) var ancestors: [String: Set<String>] = [:]
+    /// Memoized lookups (``ResolverCache``).
+    let cache = ResolverCache()
 
     /// Whether `type` is `owner`, conforms to it or inherits from it, through the sources and the catalog.
     func type(_ type: String, matches owner: String) -> Bool {
-        if Catalog.type(type, matches: owner) { return true }
-        return (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
+        let key = type + "\u{0}" + owner
+        if let known = cache.matches[key] { return known }
+        let result =
+            Catalog.type(type, matches: owner) || (ancestors[type] ?? []).contains { Catalog.type($0, matches: owner) }
+        cache.matches[key] = result
+        return result
     }
 
     private mutating func computeAncestors() {

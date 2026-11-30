@@ -17,6 +17,12 @@ enum Callee: Equatable {
     case unknown
 }
 
+/// Lookups a resolver repeats for every call: memoized for one program.
+final class ResolverCache: @unchecked Sendable {
+    var typeNames: [String: Bool] = [:]
+    var matches: [String: Bool] = [:]
+}
+
 /// Syntactic identity: which declaration a name or a call means, only where the source proves it.
 struct Resolver {
     let corpus: Program
@@ -70,7 +76,10 @@ struct Resolver {
 
     /// A type name the sources or the catalog declare.
     func isTypeName(_ name: String) -> Bool {
-        corpus.types.contains(name) || Catalog.typeNames.contains(name)
+        if let known = corpus.cache.typeNames[name] { return known }
+        let result = corpus.types.contains(name) || Catalog.typeNames.contains(name)
+        corpus.cache.typeNames[name] = result
+        return result
     }
 
     /// The access path of `expression` from the function: `self`, `self.a.b`, `local:x`, `param:x`; nil otherwise.
@@ -510,9 +519,15 @@ struct BodyWalker {
         }
         if recording != nil, let expression = Syntax(node).as(ExprSyntax.self), let member = selfMember(expression) {
             if case .unknown = resolver.resolveGetter(expression) {
+                // `self.x` is read, and through it `x`; a subscript of it (`x[k]`) is walked by its parent.
                 _ = recording!.record(.read, member: member, at: expression, held: held)
                 return held
             }
+        }
+        // `x[k]` reads `x` and `k`: the key is a read the access depends on, like the base.
+        if recording != nil, let subscriptCall = Syntax(node).as(SubscriptCallExprSyntax.self) {
+            for argument in subscriptCall.arguments { held = evaluate(argument.expression, held: held) }
+            return evaluate(subscriptCall.calledExpression, held: held)
         }
         // Closures not passed to a call are values: their bodies run elsewhere.
         if Syntax(node).is(ClosureExprSyntax.self) { return held }
