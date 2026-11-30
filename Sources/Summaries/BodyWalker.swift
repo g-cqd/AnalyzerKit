@@ -670,8 +670,8 @@ struct BodyWalker {
                 }
                 for (position, expression) in Self.allArguments(of: call) {
                     guard let stored = calleeSummary.stores[position] else { continue }
-                    if let viaClosure = selfCaptureKind(expression) {
-                        storeSelf(rebase(stored, receiver: receiver), at: call, viaClosure: viaClosure)
+                    if let captured = selfCaptureKind(expression) {
+                        storeSelf(rebase(stored, receiver: receiver), at: call, viaClosure: captured.viaClosure)
                     } else if let parameter = parameterIndex(expression) {
                         summary.stores[parameter, default: []].formUnion(rebase(stored, receiver: receiver))
                     }
@@ -764,8 +764,8 @@ struct BodyWalker {
             case .process: owner = "process"
             default: owner = "result"
             }
-            if let viaClosure = selfCaptureKind(argument) {
-                storeSelf([.retained(id: retention.id, owner: owner)], at: call, viaClosure: viaClosure)
+            if let captured = selfCaptureKind(argument) {
+                storeSelf([.retained(id: retention.id, owner: owner)], at: call, viaClosure: captured.viaClosure)
             } else if let parameter = parameterIndex(argument) {
                 summary.stores[parameter, default: []].insert(.retained(id: retention.id, owner: owner))
             }
@@ -1140,8 +1140,10 @@ struct BodyWalker {
         while let wrapped = value.as(TryExprSyntax.self)?.expression ?? value.as(AwaitExprSyntax.self)?.expression {
             value = wrapped
         }
-        if let viaClosure = selfCaptureKind(value) {
-            storeSelf([.member(path)], at: value, viaClosure: viaClosure)
+        if let captured = selfCaptureKind(value) {
+            let storage: Storage =
+                captured.retention.map { .retained(id: $0, owner: path) } ?? .member(path)
+            storeSelf([storage], at: value, viaClosure: captured.viaClosure)
         } else if let parameter = parameterIndex(value) {
             summary.stores[parameter, default: []].insert(.member(path))
         } else if let call = value.as(FunctionCallExprSyntax.self), let key = resolver.initializer(call),
@@ -1151,8 +1153,8 @@ struct BodyWalker {
             for (position, expression) in Self.allArguments(of: call) {
                 guard let stored = initializer.stores[position] else { continue }
                 let seen = rebase(stored, receiver: path)
-                if let viaClosure = selfCaptureKind(expression) {
-                    storeSelf(seen, at: value, viaClosure: viaClosure)
+                if let captured = selfCaptureKind(expression) {
+                    storeSelf(seen, at: value, viaClosure: captured.viaClosure)
                 } else if let parameter = parameterIndex(expression) {
                     summary.stores[parameter, default: []].formUnion(seen)
                 }
@@ -1179,16 +1181,18 @@ struct BodyWalker {
     /// `self` strongly, or a retaining primitive call whose result keeps such a value (`UIAction { _ in self.f() }`).
     /// Nil when `expression` does not keep `self` strongly; otherwise whether it keeps it through a closure (`true`)
     /// or as `self` directly (`false`).
-    private func selfCaptureKind(_ expression: ExprSyntax) -> Bool? {
+    /// Nil when `expression` does not keep `self` strongly; otherwise whether it keeps it through a closure (`true`)
+    /// or directly (`false`), and any catalog retention whose result holds it (e.g. `URLSession`, `CADisplayLink`).
+    private func selfCaptureKind(_ expression: ExprSyntax) -> (viaClosure: Bool, retention: String?)? {
         var expression = expression
         while let wrapped = expression.as(TryExprSyntax.self)?.expression
             ?? expression.as(AwaitExprSyntax.self)?.expression
         {
             expression = wrapped
         }
-        if expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "self" { return false }
+        if expression.as(DeclReferenceExprSyntax.self)?.baseName.text == "self" { return (false, nil) }
         if let closure = expression.as(ClosureExprSyntax.self) {
-            return Self.capturesSelfStrongly(closure) ? true : nil
+            return Self.capturesSelfStrongly(closure) ? (true, nil) : nil
         }
         if let call = expression.as(FunctionCallExprSyntax.self),
             let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text,
@@ -1196,8 +1200,8 @@ struct BodyWalker {
         {
             for retention in Catalog.retentions
             where retention.owner == .result && retention.call.name == "init" && retention.call.type == name {
-                if let retained = argument(retention.retained, of: call), let via = selfCaptureKind(retained) {
-                    return via
+                if let retained = argument(retention.retained, of: call), let inner = selfCaptureKind(retained) {
+                    return (inner.viaClosure, retention.id)
                 }
             }
         }

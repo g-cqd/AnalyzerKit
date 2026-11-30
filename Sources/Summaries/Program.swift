@@ -224,7 +224,18 @@ public struct Program {
     /// The file of a function and the line of a UTF-8 offset in its active source.
     public func location(of key: FunctionKey, offset: Int) -> (path: String, line: Int)? {
         guard let path = functions[key]?.path, let source = activeSources[path] else { return nil }
-        let line = 1 + source.utf8.prefix(offset).reduce(0) { $0 + ($1 == UInt8(ascii: "\n") ? 1 : 0) }
+        let bytes = Array(source.utf8.prefix(offset))
+        var line = 1
+        var index = 0
+        while index < bytes.count {
+            if bytes[index] == UInt8(ascii: "\r") {
+                line += 1
+                if index + 1 < bytes.count, bytes[index + 1] == UInt8(ascii: "\n") { index += 1 }
+            } else if bytes[index] == UInt8(ascii: "\n") {
+                line += 1
+            }
+            index += 1
+        }
         return (path, line)
     }
 
