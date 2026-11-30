@@ -268,7 +268,7 @@ public enum CorpusScanner {
         }
         // Extraction parses and walks a syntax tree, which recurses once per level; a cache hit does neither, so only
         // a miss pays for a thread with a large stack (roadmap 0041).
-        let facts = await LargeStack.run { extract(path, bytes) }
+        let facts = await AemiRuntime.LargeStack.run { extract(path, bytes) }
         let update = key.flatMap { key in
             codec.encode(facts).map { StoredEntry(stat: key, contentHash: hash, payload: .bytes($0)) }
         }
