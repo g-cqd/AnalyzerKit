@@ -71,6 +71,11 @@ public struct Program {
     var references: [String: Int] = [:]
     /// Each file's line table, for the positions of accesses.
     var converters: [String: SourceLocationConverter] = [:]
+    /// Types whose code runs isolated, one call at a time between suspensions: `actor` for an actor, or the global
+    /// actor (`MainActor`, or a `@globalActor` type of the sources) the type is annotated with.
+    public private(set) var isolation: [String: String] = [:]
+    var attributesByType: [String: [String]] = [:]
+    var globalActors: Set<String> = ["MainActor"]
 
     /// Collects `sources`, reading the `#if` clauses `conditions` make active (the host platform's by default, with its
     /// runtimes: a summary follows the code a build compiles, one clause per `#if`).
@@ -93,6 +98,9 @@ public struct Program {
                 members[type, default: [:]].merge(list) { first, _ in first }
             }
             for (type, list) in collector.supertypes { supertypes[type, default: []] += list }
+            for (type, list) in collector.attributes { attributesByType[type, default: []] += list }
+            for type in collector.actors { isolation[type] = "actor" }
+            globalActors.formUnion(collector.globalActors)
             references.merge(collector.references, uniquingKeysWith: +)
             for declaration in collector.functions {
                 if functions[declaration.key] != nil {
@@ -105,6 +113,23 @@ public struct Program {
         for key in functions.keys.sorted() { byName[key.name, default: []].append(key) }
         resolveSpelledTypes()
         computeAncestors()
+        for (type, attributes) in attributesByType.sorted(by: { $0.key < $1.key }) where isolation[type] == nil {
+            if let actor = attributes.sorted().first(where: { globalActors.contains($0) }) { isolation[type] = actor }
+        }
+    }
+
+    /// The instance methods of `type` the sources give a body, sorted: what a rule over a type's methods walks.
+    public func methods(of type: String) -> [FunctionKey] {
+        functions.keys.filter { key in
+            guard key.type == type, let declaration = functions[key] else { return false }
+            return !declaration.isStatic && !declaration.isGetter && declaration.body != nil
+        }
+        .sorted()
+    }
+
+    /// Every type that has an instance method with a body, sorted.
+    public var typesWithMethods: [String] {
+        Set(functions.keys.compactMap { key in key.type }).sorted()
     }
 
     /// The type a spelled name means inside `scope` (fully qualified): `Storage` in `Pool` is `Pool.Storage` when the
@@ -213,6 +238,9 @@ private final class DeclarationCollector: SyntaxVisitor {
     var supertypes: [String: [String]] = [:]
     var functions: [FunctionDeclaration] = []
     var references: [String: Int] = [:]
+    var attributes: [String: [String]] = [:]
+    var actors: Set<String> = []
+    var globalActors: Set<String> = []
     private var stack: [String] = []
 
     init(path: String) {
@@ -228,30 +256,38 @@ private final class DeclarationCollector: SyntaxVisitor {
         if !inherited.isEmpty { supertypes[qualified, default: []] += inherited }
     }
 
-    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
-        enter(node.name.text, inherits: node.inheritanceClause)
+    /// A type declaration: entered with its supertypes and attributes.
+    private func declare(
+        _ name: String,
+        inherits: InheritanceClauseSyntax?,
+        attributes: AttributeListSyntax,
+        isActor: Bool = false
+    ) -> SyntaxVisitorContinueKind {
+        enter(name, inherits: inherits)
+        if isActor, let type = stack.last { actors.insert(type) }
+        recordAttributes(attributes)
         return .visitChildren
+    }
+
+    override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
     }
     override func visitPost(_ node: ClassDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
-        enter(node.name.text, inherits: node.inheritanceClause)
-        return .visitChildren
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes, isActor: true)
     }
     override func visitPost(_ node: ActorDeclSyntax) { stack.removeLast() }
     override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
-        enter(node.name.text, inherits: node.inheritanceClause)
-        return .visitChildren
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
     }
     override func visitPost(_ node: StructDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
         // Requirements are members of the protocol, without bodies: never free functions.
-        enter(node.name.text, inherits: node.inheritanceClause)
-        return .visitChildren
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
     }
     override func visitPost(_ node: ProtocolDeclSyntax) { stack.removeLast() }
     override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
-        enter(node.name.text, inherits: node.inheritanceClause)
-        return .visitChildren
+        declare(node.name.text, inherits: node.inheritanceClause, attributes: node.attributes)
     }
     override func visitPost(_ node: EnumDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -337,6 +373,14 @@ private final class DeclarationCollector: SyntaxVisitor {
         let counter = ReferenceCounter(viewMode: .sourceAccurate)
         counter.walk(node)
         references.merge(counter.references, uniquingKeysWith: +)
+    }
+
+    /// A type's attributes (`@MainActor`), and a `@globalActor` declaration.
+    private func recordAttributes(_ list: AttributeListSyntax) {
+        guard let type = stack.last else { return }
+        let names = list.compactMap { $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription }
+        attributes[type, default: []] += names
+        if names.contains("globalActor") { globalActors.insert(type) }
     }
 
     /// The body of a computed property's getter: `{ expr }` or `get { … }`; nil for a stored property, or one with

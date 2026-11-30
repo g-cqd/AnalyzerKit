@@ -165,4 +165,24 @@ import Testing
         #expect(result?.accesses.allSatisfy { !$0.held.isEmpty } == true)
         #expect(staleWrites(result, "shouldReport").isEmpty)
     }
+
+    @Test func `isolated types are actors and types of a global actor`() {
+        let program = Program(sources: [
+            (
+                "F.swift",
+                """
+                actor A { func f() {} }
+                @MainActor final class B { func f() {} }
+                @globalActor actor Storage { static let shared = Storage() }
+                @Storage final class C { func f() {} }
+                final class D { func f() {} }
+                """
+            )
+        ])
+        #expect(program.isolation["A"] == "actor")
+        #expect(program.isolation["B"] == "MainActor")
+        #expect(program.isolation["C"] == "Storage")
+        #expect(program.isolation["D"] == nil)
+        #expect(program.methods(of: "B") == [FunctionKey(type: "B", name: "f", labels: [])])
+    }
 }
