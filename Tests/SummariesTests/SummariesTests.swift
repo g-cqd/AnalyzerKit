@@ -5,8 +5,8 @@ import Testing
 
 /// Summaries computed from bodies, on the code the name heuristics only matched by coincidence.
 @Suite struct SummariesTests {
-    private func summaries(_ sources: [String]) -> (Corpus, Summaries) {
-        let corpus = Corpus(sources: sources.enumerated().map { ("F\($0.offset).swift", $0.element) })
+    private func summaries(_ sources: [String]) -> (Program, Summaries) {
+        let corpus = Program(sources: sources.enumerated().map { ("F\($0.offset).swift", $0.element) })
         return (corpus, Summaries(corpus))
     }
 

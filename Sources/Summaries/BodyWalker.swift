@@ -16,7 +16,7 @@ enum Callee: Equatable {
 
 /// Syntactic identity: which declaration a name or a call means, only where the source proves it.
 struct Resolver {
-    let corpus: Corpus
+    let corpus: Program
     let declaration: FunctionDeclaration
     /// Locals bound in the function, by name: their type when stated or constructed.
     var locals: [String: String?] = [:]
@@ -243,7 +243,7 @@ struct Resolver {
 /// `defer` run at the end of its scope, a loop body walked once. Closures passed to calls run where the callee's
 /// summary or the catalog says; other closure literals are not entered.
 struct BodyWalker {
-    let corpus: Corpus
+    let corpus: Program
     let summaries: [FunctionKey: FunctionSummary]
     var resolver: Resolver
     var summary = FunctionSummary()
@@ -264,7 +264,7 @@ struct BodyWalker {
 
     static func summarize(
         _ declaration: FunctionDeclaration,
-        corpus: Corpus,
+        corpus: Program,
         summaries: [FunctionKey: FunctionSummary]
     ) -> (summary: FunctionSummary, callees: Set<FunctionKey>, callSites: [(callee: FunctionKey, held: Set<Region>)]) {
         var walker = BodyWalker(
@@ -329,7 +329,7 @@ struct BodyWalker {
         }
         if let statement = item.as(StmtSyntax.self) { return walk(statement, held: held) }
         if let expression = item.as(ExprSyntax.self) { return evaluate(expression, held: held) }
-        // `#if`: the inactive clauses were blanked (``Corpus``), so walking every clause walks the active one.
+        // `#if`: the inactive clauses were blanked (``Program``), so walking every clause walks the active one.
         if let ifConfig = item.as(IfConfigDeclSyntax.self) {
             var held = held
             for clause in ifConfig.clauses {

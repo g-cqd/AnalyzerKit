@@ -84,7 +84,7 @@ public struct FunctionSummary: Hashable, Sendable {
     public init() {}
 }
 
-/// The summaries of every function of a ``Corpus``, computed bottom-up to a fixpoint.
+/// The summaries of every function of a ``Program``, computed bottom-up to a fixpoint.
 ///
 /// Deterministic: functions are visited in their keys' order, every round recomputes every summary from the previous
 /// round's, and the result does not depend on the files' order. A function whose summary still changes after
@@ -101,7 +101,7 @@ public struct Summaries: Sendable {
     public let inconclusive: Set<FunctionKey>
     public let rounds: Int
 
-    public init(_ corpus: Corpus) {
+    public init(_ corpus: Program) {
         var current: [FunctionKey: FunctionSummary] = [:]
         var dependents: [FunctionKey: Set<FunctionKey>] = [:]
         // Every function in the first round; afterwards only those calling one whose summary changed, each round

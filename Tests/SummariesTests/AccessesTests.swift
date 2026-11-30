@@ -7,7 +7,7 @@ import Testing
     private func accesses(_ source: String, _ type: String, _ name: String, _ labels: [String] = [])
         -> FunctionAccesses?
     {
-        let corpus = Corpus(sources: [("F.swift", source)])
+        let corpus = Program(sources: [("F.swift", source)])
         return Summaries(corpus).accesses(of: FunctionKey(type: type, name: name, labels: labels), in: corpus)
     }
 

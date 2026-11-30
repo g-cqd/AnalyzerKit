@@ -48,7 +48,7 @@ public struct FunctionAccesses: Sendable {
 
 extension Summaries {
     /// The accesses of the function `key`, walked with the final summaries.
-    public func accesses(of key: FunctionKey, in corpus: Corpus) -> FunctionAccesses? {
+    public func accesses(of key: FunctionKey, in corpus: Program) -> FunctionAccesses? {
         guard let declaration = corpus.functions[key], let body = declaration.body,
             let converter = corpus.converters[declaration.path]
         else { return nil }

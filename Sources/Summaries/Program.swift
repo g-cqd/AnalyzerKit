@@ -57,7 +57,7 @@ struct Member {
 
 /// What the analyzed sources declare: types by fully qualified name, their stored properties, their conformances and
 /// supertypes, and every function with a body. Built once, in the files' sorted order.
-public struct Corpus {
+public struct Program {
     var types: Set<String> = []
     var members: [String: [String: Member]] = [:]
     var supertypes: [String: [String]] = [:]
