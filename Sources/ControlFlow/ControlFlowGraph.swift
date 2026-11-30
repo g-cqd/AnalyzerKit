@@ -176,16 +176,17 @@ public struct ControlFlowGraph: Sendable {
         return Array(postorder.reversed())
     }
 
-    /// Forward dataflow over the graph in reverse-postorder (Kam & Ullman 1976): acyclic regions converge in a single
-    /// pass and loops converge in at most `d + 2` passes (where `d` is loop-connectedness), bounded per node at 64
-    /// visits. Deterministic: nodes are processed strictly in RPO index order.
-    public func solve<State: Equatable>(
+    /// Forward dataflow over the graph in reverse-postorder (Kam & Ullman 1976), returning both the entry states
+    /// and whether the fixpoint converged within `maxVisitsPerNode` visits per node (`converged == false` flags
+    /// truncation so callers can record a degraded-analysis note instead of silently trusting a partial fixpoint).
+    public func solveWithConvergence<State: Equatable>(
         initial: State,
+        maxVisitsPerNode: Int = 64,
         join: (State, State) -> State,
         transfer: (Node, Edge, State) -> State
-    ) -> [State?] {
+    ) -> (states: [State?], converged: Bool) {
         let count = nodes.count
-        guard count > 0 else { return [] }
+        guard count > 0 else { return ([], true) }
         let rpo = reversePostorder()
         var rpoIndex = [Int](repeating: -1, count: count)
         for (position, id) in rpo.enumerated() { rpoIndex[id] = position }
@@ -196,6 +197,7 @@ public struct ControlFlowGraph: Sendable {
         entryStates[entry] = initial
         pending[0] = true
 
+        var converged = true
         var remaining = 1
         while remaining > 0 {
             var nextRemaining = 0
@@ -203,7 +205,11 @@ public struct ControlFlowGraph: Sendable {
                 pending[pos] = false
                 let current = rpo[pos]
                 visits[current] += 1
-                guard visits[current] <= 64, let state = entryStates[current] else { continue }
+                if visits[current] > maxVisitsPerNode {
+                    converged = false
+                    continue
+                }
+                guard let state = entryStates[current] else { continue }
                 for edge in nodes[current].successors {
                     let out = transfer(nodes[current], edge, state)
                     let merged = entryStates[edge.target].map { join($0, out) } ?? out
@@ -219,6 +225,17 @@ public struct ControlFlowGraph: Sendable {
             }
             remaining = nextRemaining
         }
-        return entryStates
+        return (entryStates, converged)
+    }
+
+    /// Forward dataflow over the graph in reverse-postorder (Kam & Ullman 1976): acyclic regions converge in a single
+    /// pass and loops converge in at most `d + 2` passes (where `d` is loop-connectedness), bounded per node at 64
+    /// visits. Deterministic: nodes are processed strictly in RPO index order.
+    public func solve<State: Equatable>(
+        initial: State,
+        join: (State, State) -> State,
+        transfer: (Node, Edge, State) -> State
+    ) -> [State?] {
+        solveWithConvergence(initial: initial, join: join, transfer: transfer).states
     }
 }

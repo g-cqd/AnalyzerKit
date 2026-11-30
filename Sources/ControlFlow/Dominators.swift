@@ -2,24 +2,43 @@
 /// computed by the Cooper–Harvey–Kennedy iterative algorithm over reverse postorder (RPO).
 ///
 /// Deterministic: successors are visited in their stored order, RPO numbering is fixed, and all
-/// returned maps and loop sets are derived solely from node ids.
+/// returned maps and loop sets are derived solely from node ids. Backed by flat `[Int]` arrays
+/// indexed by node id (zero hash-table lookups during dominance queries).
 ///
 /// Reference: K. Cooper, T. Harvey, K. Kennedy, *A Simple, Fast Dominance Algorithm*, 2001.
 public struct DominatorTree: Sendable, Equatable {
     /// Node ids reachable from `graph.entry`, in reverse postorder (`entry` is index 0).
     public let reversePostorder: [Int]
+    /// Dense array indexed by node id: position in `reversePostorder`, or `-1` if unreachable.
+    private let rpoByNode: [Int]
+    /// Dense array indexed by node id: immediate dominator node id, or `-1` if unreachable.
+    private let idomByNode: [Int]
+
     /// Position of each reachable node in `reversePostorder` (`rpoNumber[entry] == 0`).
-    public let rpoNumber: [Int: Int]
+    public var rpoNumber: [Int: Int] {
+        var map: [Int: Int] = [:]
+        map.reserveCapacity(reversePostorder.count)
+        for (i, node) in reversePostorder.enumerated() { map[node] = i }
+        return map
+    }
+
     /// Immediate dominator of each reachable node (`immediateDominator[entry] == entry`).
-    public let immediateDominator: [Int: Int]
+    public var immediateDominator: [Int: Int] {
+        var map: [Int: Int] = [:]
+        map.reserveCapacity(reversePostorder.count)
+        for node in reversePostorder where idomByNode[node] >= 0 {
+            map[node] = idomByNode[node]
+        }
+        return map
+    }
 
     /// Computes the dominator tree rooted at `graph.entry`.
     public init(_ graph: ControlFlowGraph) {
         let count = graph.nodes.count
         guard count > 0 else {
             self.reversePostorder = []
-            self.rpoNumber = [:]
-            self.immediateDominator = [:]
+            self.rpoByNode = []
+            self.idomByNode = []
             return
         }
 
@@ -29,7 +48,6 @@ public struct DominatorTree: Sendable, Equatable {
             rpoIndex[node] = i
         }
 
-        // Predecessors restricted to reachable nodes, indexed by RPO number.
         let reachableCount = rpo.count
         var preds = [[Int]](repeating: [], count: reachableCount)
         for (uRPO, node) in rpo.enumerated() {
@@ -41,7 +59,6 @@ public struct DominatorTree: Sendable, Equatable {
             }
         }
 
-        // CHK iterative fixpoint: doms[i] is the RPO index of the immediate dominator of rpo[i]; -1 means undefined.
         var doms = [Int](repeating: -1, count: reachableCount)
         doms[0] = 0
 
@@ -74,29 +91,33 @@ public struct DominatorTree: Sendable, Equatable {
             }
         }
 
-        var numberMap: [Int: Int] = [:]
-        numberMap.reserveCapacity(reachableCount)
-        var idomMap: [Int: Int] = [:]
-        idomMap.reserveCapacity(reachableCount)
-        for (i, node) in rpo.enumerated() {
-            numberMap[node] = i
-            if doms[i] >= 0 {
-                idomMap[node] = rpo[doms[i]]
-            }
+        var idomDense = [Int](repeating: -1, count: count)
+        for (i, node) in rpo.enumerated() where doms[i] >= 0 {
+            idomDense[node] = rpo[doms[i]]
         }
 
         self.reversePostorder = rpo
-        self.rpoNumber = numberMap
-        self.immediateDominator = idomMap
+        self.rpoByNode = rpoIndex
+        self.idomByNode = idomDense
+    }
+
+    /// Immediate dominator of `node`, or `nil` if `node` is unreachable or out of range.
+    public func immediateDominator(of node: Int) -> Int? {
+        guard node >= 0, node < idomByNode.count else { return nil }
+        let d = idomByNode[node]
+        return d >= 0 ? d : nil
     }
 
     /// True when `a` dominates `b` (every path from entry to `b` passes through `a`). False if either is unreachable.
     public func dominates(_ a: Int, _ b: Int) -> Bool {
-        guard rpoNumber[a] != nil, rpoNumber[b] != nil else { return false }
+        guard a >= 0, b >= 0, a < rpoByNode.count, b < rpoByNode.count,
+            rpoByNode[a] >= 0, rpoByNode[b] >= 0
+        else { return false }
         var current = b
         while true {
             if current == a { return true }
-            guard let parent = immediateDominator[current], parent != current else { return false }
+            let parent = idomByNode[current]
+            if parent < 0 || parent == current { return false }
             current = parent
         }
     }
@@ -119,10 +140,10 @@ public struct DominatorTree: Sendable, Equatable {
     public func naturalLoops(in graph: ControlFlowGraph) -> [Int: Set<Int>] {
         let edges = backEdges(in: graph)
         guard !edges.isEmpty else { return [:] }
-        var preds: [Int: [Int]] = [:]
+        var preds = [[Int]](repeating: [], count: graph.nodes.count)
         for node in reversePostorder {
             for edge in graph.nodes[node].successors {
-                preds[edge.target, default: []].append(node)
+                preds[edge.target].append(node)
             }
         }
         var loops: [Int: Set<Int>] = [:]
@@ -131,7 +152,7 @@ public struct DominatorTree: Sendable, Equatable {
             if body.insert(tail).inserted {
                 var worklist = [tail]
                 while let node = worklist.popLast() {
-                    for pred in preds[node] ?? [] where body.insert(pred).inserted {
+                    for pred in preds[node] where body.insert(pred).inserted {
                         worklist.append(pred)
                     }
                 }

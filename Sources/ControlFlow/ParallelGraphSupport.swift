@@ -1,46 +1,63 @@
 #if !hasFeature(Embedded)
     internal import Synchronization
 
-    /// Heap-allocated wrapper around a single `Atomic<UInt64>` (since `Atomic` is `~Copyable` and cannot live directly
-    /// in an `Array`).
-    private final class AtomicWord: Sendable {
-        let value: Atomic<UInt64>
+    /// Single contiguous allocation holding `header` (word count) + `Atomic<UInt64>` elements inline.
+    /// Avoids per-word heap boxing (1 allocation total, 8 B per 64 bits instead of 32 B + N/64 mallocs)
+    /// while remaining fully StrictMemorySafety-clean (`ManagedBuffer` has no unsafe stored properties).
+    private final class AtomicWordBuffer: ManagedBuffer<Int, Atomic<UInt64>>, @unchecked Sendable {
+        static func make(wordCount: Int) -> AtomicWordBuffer {
+            let buffer = create(minimumCapacity: wordCount) { _ in wordCount }
+            buffer.withUnsafeMutablePointerToElements { base in
+                for i in 0..<wordCount {
+                    unsafe (base + i).initialize(to: Atomic<UInt64>(0))
+                }
+            }
+            return unsafeDowncast(buffer, to: AtomicWordBuffer.self)
+        }
 
-        init(_ initial: UInt64 = 0) {
-            self.value = Atomic<UInt64>(initial)
+        deinit {
+            withUnsafeMutablePointers { header, elements in
+                let count = unsafe header.pointee
+                if count > 0 { unsafe elements.deinitialize(count: count) }
+            }
         }
     }
 
     /// Thread-safe bitmap for parallel graph traversal (BFS visited sets, connected components): lock-free
-    /// `testAndSet` via atomic fetch-or on 64-bit words.
+    /// `testAndSet` via atomic fetch-or on a single contiguous buffer of 64-bit `Atomic<UInt64>` words.
     public final class AtomicBitmap: Sendable {
         /// Number of bits in the bitmap.
         public let size: Int
 
-        private let storage: [AtomicWord]
+        private let buffer: AtomicWordBuffer
         private let wordCount: Int
 
         /// Creates a bitmap with `size` bits, all initially unset.
         public init(size: Int) {
             precondition(size >= 0, "Bitmap size must be non-negative")
             self.size = size
-            self.wordCount = (size + 63) / 64
-            self.storage = (0..<wordCount).map { _ in AtomicWord() }
+            let count = (size + 63) / 64
+            self.wordCount = count
+            self.buffer = AtomicWordBuffer.make(wordCount: count)
         }
 
         /// Atomically sets bit `index` and returns `true` iff it was previously unset.
         @inline(__always)
         public func testAndSet(_ index: Int) -> Bool {
             let (wordIndex, mask) = slot(of: index)
-            let (oldValue, _) = storage[wordIndex].value.bitwiseOr(mask, ordering: .relaxed)
-            return (oldValue & mask) == 0
+            return buffer.withUnsafeMutablePointerToElements { base in
+                let (oldValue, _) = unsafe base[wordIndex].bitwiseOr(mask, ordering: .relaxed)
+                return (oldValue & mask) == 0
+            }
         }
 
         /// Checks whether bit `index` is set (relaxed atomic read).
         @inline(__always)
         public func test(_ index: Int) -> Bool {
             let (wordIndex, mask) = slot(of: index)
-            return (storage[wordIndex].value.load(ordering: .relaxed) & mask) != 0
+            return buffer.withUnsafeMutablePointerToElements { base in
+                return (unsafe base[wordIndex].load(ordering: .relaxed) & mask) != 0
+            }
         }
 
         @inline(__always)
@@ -51,23 +68,29 @@
 
         /// Count of set bits (per-word relaxed snapshot).
         public var popCount: Int {
-            var count = 0
-            for wordIndex in 0..<wordCount {
-                count += storage[wordIndex].value.load(ordering: .relaxed).nonzeroBitCount
+            guard wordCount > 0 else { return 0 }
+            return buffer.withUnsafeMutablePointerToElements { base in
+                var count = 0
+                for wordIndex in 0..<wordCount {
+                    count += unsafe base[wordIndex].load(ordering: .relaxed).nonzeroBitCount
+                }
+                return count
             }
-            return count
         }
 
         /// Calls `body` with every set bit index in ascending order.
         public func forEachSetBit(_ body: (Int) -> Void) {
-            for wordIndex in 0..<wordCount {
-                var word = storage[wordIndex].value.load(ordering: .relaxed)
-                let baseIndex = wordIndex * 64
-                while word != 0 {
-                    let bitIndex = word.trailingZeroBitCount
-                    let globalIndex = baseIndex + bitIndex
-                    if globalIndex < size { body(globalIndex) }
-                    word &= word - 1
+            guard wordCount > 0 else { return }
+            buffer.withUnsafeMutablePointerToElements { base in
+                for wordIndex in 0..<wordCount {
+                    var word = unsafe base[wordIndex].load(ordering: .relaxed)
+                    let baseIndex = wordIndex * 64
+                    while word != 0 {
+                        let bitIndex = word.trailingZeroBitCount
+                        let globalIndex = baseIndex + bitIndex
+                        if globalIndex < size { body(globalIndex) }
+                        word &= word - 1
+                    }
                 }
             }
         }
