@@ -649,6 +649,9 @@ struct BodyWalker {
                     if !wasActing, calleeSummary.callsClosureFirst.contains(position) { acted = false }
                     _ = walkArgument(argument, held: inside)
                     acted = true
+                    // The callee releases what it held over the closure when the closure returns: a boundary here,
+                    // as for a catalog `withLock`.
+                    if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call) }
                 }
                 for (position, argument) in call.arguments.enumerated() {
                     guard let stored = calleeSummary.stores[position],

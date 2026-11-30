@@ -375,4 +375,32 @@ import Testing
         )
         #expect(staleWrites(result, "cache").count == 1)
     }
+
+    @Test func `a project's lock helper releases its lock when the closure returns`() {
+        let result = accesses(
+            """
+            extension NSLock {
+                public func withLock<T>(_ body: () throws -> T) rethrows -> T {
+                    lock()
+                    defer { unlock() }
+                    return try body()
+                }
+            }
+            final class Container {
+                private let lock = NSLock()
+                private var cache: [Int: Int] = [:]
+                func get(_ key: Int) -> Int {
+                    if let hit = (lock.withLock { cache[key] }) { return hit }
+                    lock.withLock { cache[key] = 1 }
+                    return 1
+                }
+            }
+            """,
+            "Container",
+            "get",
+            ["_"]
+        )
+        #expect(staleWrites(result, "cache").count == 1)
+        #expect(result?.boundaries.map(\.kind) == [.release, .release])
+    }
 }
