@@ -45,6 +45,7 @@ public enum SelfStoreCycles {
                 let retention: String?
                 switch storage {
                 case .member(let member):
+                    guard member.hasPrefix("self.") else { continue }
                     path = member
                     retention = nil
                 case .retained(let id, let owner):

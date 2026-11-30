@@ -668,7 +668,7 @@ struct BodyWalker {
                     // as for a catalog `withLock`.
                     if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call, detail: call) }
                 }
-                for (position, expression) in Self.allArguments(of: call) {
+                for (position, expression) in parameterArguments(of: call, key: key) {
                     guard let stored = calleeSummary.stores[position] else { continue }
                     if let captured = selfCaptureKind(expression) {
                         storeSelf(rebase(stored, receiver: receiver), at: call, viaClosure: captured.viaClosure)
@@ -1150,7 +1150,7 @@ struct BodyWalker {
             callees.insert(key).inserted || true, let initializer = summaries[key]
         {
             // `self.child = Child(owner: self)`: what the initializer stores in its `self` is stored in `self.child`.
-            for (position, expression) in Self.allArguments(of: call) {
+            for (position, expression) in parameterArguments(of: call, key: key) {
                 guard let stored = initializer.stores[position] else { continue }
                 let seen = rebase(stored, receiver: path)
                 if let captured = selfCaptureKind(expression) {
@@ -1160,6 +1160,34 @@ struct BodyWalker {
                 }
             }
         }
+    }
+
+    /// Every argument of `call` matched to its parameter index in `key`, accounting for omitted defaulted parameters
+    /// (`withFfi(priority: .userInitiated) { … }` passes the trailing closure to the last parameter, not parameter 1).
+    private func parameterArguments(of call: FunctionCallExprSyntax, key: FunctionKey) -> [(Int, ExprSyntax)] {
+        guard let declaration = corpus.functions[key] else { return Self.allArguments(of: call) }
+        let trailingCount = (call.trailingClosure == nil ? 0 : 1) + call.additionalTrailingClosures.count
+        let fixed = declaration.parameters.count - trailingCount
+        guard fixed >= 0 else { return [] }
+        var result: [(Int, ExprSyntax)] = []
+        var index = 0
+        for argument in call.arguments {
+            let label = argument.label?.text ?? "_"
+            while index < fixed, declaration.parameters[index].label != label { index += 1 }
+            guard index < fixed else { break }
+            result.append((index, argument.expression))
+            index += 1
+        }
+        var trailingIndex = fixed
+        if let trailing = call.trailingClosure, trailingIndex < declaration.parameters.count {
+            result.append((trailingIndex, ExprSyntax(trailing)))
+            trailingIndex += 1
+        }
+        for additional in call.additionalTrailingClosures where trailingIndex < declaration.parameters.count {
+            result.append((trailingIndex, ExprSyntax(additional.closure)))
+            trailingIndex += 1
+        }
+        return result
     }
 
     /// Every argument of `call` in parameter order, trailing closures included.
@@ -1233,9 +1261,18 @@ struct BodyWalker {
     /// `self` kept where `storages` say, from the statement `node` is in: the first offset of each is kept.
     private mutating func storeSelf(_ storages: Set<Storage>, at node: some SyntaxProtocol, viaClosure: Bool) {
         let offset = (anchors.first ?? Syntax(node)).positionAfterSkippingLeadingTrivia.utf8Offset
-        for storage in storages where storage != .member("self") {
+        for storage in storages where Self.ownedBySelf(storage) {
             if let existing = summary.selfStores[storage], existing.offset <= offset { continue }
             summary.selfStores[storage] = FunctionSummary.SelfStore(offset: offset, viaClosure: viaClosure)
+        }
+    }
+
+    /// Whether `storage` is rooted at `self` (not a parameter such as `view.component` or an unknown receiver): only
+    /// what `self` itself owns closes a cycle back to `self`.
+    static func ownedBySelf(_ storage: Storage) -> Bool {
+        switch storage {
+        case .member(let path): path.hasPrefix("self.")
+        case .retained(_, let owner): owner == "self" || owner.hasPrefix("self.")
         }
     }
 

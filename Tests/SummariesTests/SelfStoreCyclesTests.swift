@@ -167,6 +167,28 @@ import Testing
         #expect(found.cycles.first?.cleared == true)
     }
 
+    @Test func `self stored into a parameter, and a trailing closure past a defaulted parameter, are no cycle`() {
+        let found = cycles(
+            """
+            final class View { var component: Component?; func update(component: Component) { self.component = component } }
+            final class Component {
+                var component: Component?
+                func update(view: View) { view.update(component: self) }
+            }
+            final class Runtime {
+                var guardClosure: (() -> Void)?
+                func withFfi(priority: Int = 0, beforeSigning: (() -> Void)? = nil, _ operation: () -> Void) {
+                    guardClosure = beforeSigning
+                    operation()
+                }
+                func run() { withFfi(priority: 1) { self.ping() } }
+                func ping() {}
+            }
+            """
+        )
+        #expect(found.cycles.isEmpty)
+    }
+
     @Test func `a link whose type is outside the sources is inconclusive, not a finding`() {
         let found = cycles(
             """
