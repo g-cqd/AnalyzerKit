@@ -210,9 +210,11 @@ struct Walked {
 func concurrentMap<Element, Result>(_ elements: [Element], _ body: (Element) -> Result) -> [Result] {
     let slots = Slots<Result>(count: elements.count)
     withoutActuallyEscaping(body) { body in
+        // Both are only read: the closure Linux's `concurrentPerform` takes is `@Sendable`.
         let shared = UncheckedSendable(body)
+        let inputs = UncheckedSendable(elements)
         DispatchQueue.concurrentPerform(iterations: elements.count) { index in
-            slots.set(index, shared.value(elements[index]))
+            slots.set(index, shared.value(inputs.value[index]))
         }
     }
     return slots.values
