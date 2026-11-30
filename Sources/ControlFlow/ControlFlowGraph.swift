@@ -149,26 +149,75 @@ public struct ControlFlowGraph: Sendable {
     /// on its true and false edges. Nodes control cannot reach have no state. `State` must have finite height for
     /// the iteration to end; a sanity bound stops it at 64 visits per node and reports what it has.
     /// - Complexity: O(*e* · *h*) for a lattice of height *h*.
+    /// Reverse-postorder of nodes reachable from `entry` (iterative DFS, deterministic over stored successor order).
+    public func reversePostorder() -> [Int] {
+        guard !nodes.isEmpty else { return [] }
+        var visited = [Bool](repeating: false, count: nodes.count)
+        var postorder: [Int] = []
+        postorder.reserveCapacity(nodes.count)
+        var stack: [(node: Int, edgeIndex: Int)] = [(entry, 0)]
+        visited[entry] = true
+        while !stack.isEmpty {
+            let top = stack.count - 1
+            let node = stack[top].node
+            let edges = nodes[node].successors
+            if stack[top].edgeIndex < edges.count {
+                let target = edges[stack[top].edgeIndex].target
+                stack[top].edgeIndex += 1
+                if !visited[target] {
+                    visited[target] = true
+                    stack.append((target, 0))
+                }
+            } else {
+                stack.removeLast()
+                postorder.append(node)
+            }
+        }
+        return Array(postorder.reversed())
+    }
+
+    /// Forward dataflow over the graph in reverse-postorder (Kam & Ullman 1976): acyclic regions converge in a single
+    /// pass and loops converge in at most `d + 2` passes (where `d` is loop-connectedness), bounded per node at 64
+    /// visits. Deterministic: nodes are processed strictly in RPO index order.
     public func solve<State: Equatable>(
         initial: State,
         join: (State, State) -> State,
         transfer: (Node, Edge, State) -> State
     ) -> [State?] {
-        var entryStates = [State?](repeating: nil, count: nodes.count)
-        var visits = [Int](repeating: 0, count: nodes.count)
+        let count = nodes.count
+        guard count > 0 else { return [] }
+        let rpo = reversePostorder()
+        var rpoIndex = [Int](repeating: -1, count: count)
+        for (position, id) in rpo.enumerated() { rpoIndex[id] = position }
+
+        var entryStates = [State?](repeating: nil, count: count)
+        var visits = [Int](repeating: 0, count: count)
+        var pending = [Bool](repeating: false, count: rpo.count)
         entryStates[entry] = initial
-        var work = [entry]
-        while let current = work.popLast() {
-            visits[current] += 1
-            guard visits[current] <= 64, let state = entryStates[current] else { continue }
-            for edge in nodes[current].successors {
-                let out = transfer(nodes[current], edge, state)
-                let merged = entryStates[edge.target].map { join($0, out) } ?? out
-                if entryStates[edge.target] != merged {
-                    entryStates[edge.target] = merged
-                    work.append(edge.target)
+        pending[0] = true
+
+        var remaining = 1
+        while remaining > 0 {
+            var nextRemaining = 0
+            for pos in 0..<rpo.count where pending[pos] {
+                pending[pos] = false
+                let current = rpo[pos]
+                visits[current] += 1
+                guard visits[current] <= 64, let state = entryStates[current] else { continue }
+                for edge in nodes[current].successors {
+                    let out = transfer(nodes[current], edge, state)
+                    let merged = entryStates[edge.target].map { join($0, out) } ?? out
+                    if entryStates[edge.target] != merged {
+                        entryStates[edge.target] = merged
+                        let targetPos = rpoIndex[edge.target]
+                        if targetPos >= 0, !pending[targetPos] {
+                            pending[targetPos] = true
+                            if targetPos <= pos { nextRemaining += 1 }
+                        }
+                    }
                 }
             }
+            remaining = nextRemaining
         }
         return entryStates
     }

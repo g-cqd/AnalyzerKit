@@ -23,31 +23,7 @@ public struct DominatorTree: Sendable, Equatable {
             return
         }
 
-        // Iterative postorder DFS from entry to avoid stack overflow on deeply nested CFGs.
-        var visited = [Bool](repeating: false, count: count)
-        var postorder: [Int] = []
-        postorder.reserveCapacity(count)
-        var stack: [(node: Int, nextEdge: Int)] = [(graph.entry, 0)]
-        visited[graph.entry] = true
-
-        while !stack.isEmpty {
-            let topIndex = stack.count - 1
-            let node = stack[topIndex].node
-            let edges = graph.nodes[node].successors
-            if stack[topIndex].nextEdge < edges.count {
-                let target = edges[stack[topIndex].nextEdge].target
-                stack[topIndex].nextEdge += 1
-                if !visited[target] {
-                    visited[target] = true
-                    stack.append((target, 0))
-                }
-            } else {
-                stack.removeLast()
-                postorder.append(node)
-            }
-        }
-
-        let rpo = Array(postorder.reversed())
+        let rpo = graph.reversePostorder()
         var rpoIndex = [Int](repeating: -1, count: count)
         for (i, node) in rpo.enumerated() {
             rpoIndex[node] = i
