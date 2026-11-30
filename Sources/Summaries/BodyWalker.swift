@@ -226,14 +226,9 @@ struct Resolver {
             }
         }
         if let key = uniqueFunction(type: nil, name: name, labels: labels) { return .function(key, receiver: nil) }
-        // `T(…)`: the initializer the sources declare for it, or a value constructed.
-        if name.first?.isUppercase == true {
-            let type = corpus.resolve(name, in: enclosingType)
-            if let key = uniqueFunction(type: type, name: "init", labels: labels) {
-                return .function(key, receiver: nil)
-            }
-            if corpus.byName["init"]?.contains(where: { $0.type == type }) != true { return .inert }
-        }
+        // `T(…)`: a value constructed. What its initializer stores is followed only where the value is stored
+        // (``recordStore``): a dependency on every initializer would make the fixpoint walk most functions again.
+        if name.first?.isUppercase == true { return .inert }
         // A catalog free function, unless the sources declare anything of that name.
         if corpus.byName[name] == nil, let symbol = primitive(type: nil, name: name, labels: labels, isStatic: false) {
             return .primitive(symbol, receiver: nil)
