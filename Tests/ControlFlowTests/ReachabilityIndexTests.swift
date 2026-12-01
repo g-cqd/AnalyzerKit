@@ -61,4 +61,68 @@ import Testing
             }
         }
     }
+
+    @Test func `fusedBFL with O'Reach 64-hub positive cut matches grail on 3000-node scale-free DAG`() {
+        let n = 3_000
+        var adj = [[Int]](repeating: [], count: n)
+        var state: UInt64 = 0x5EED_C0DE_2026_0001
+        func rand(_ bound: Int) -> Int {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Int((z ^ (z >> 31)) % UInt64(bound))
+        }
+        // Layered call-graph DAG with high-degree utility hubs (typical Swift module graph).
+        for u in 0..<(n - 1) {
+            let deg = 1 + rand(3)
+            for _ in 0..<deg {
+                // 35% of calls hit one of 40 shared utility hubs in a higher layer
+                if rand(100) < 35 {
+                    let hub = min(n - 1, u + 1 + rand(max(1, n - 1 - u)))
+                    let hv = (hub / 75) * 75 + 74
+                    if hv < n && hv > u {
+                        adj[u].append(hv)
+                        continue
+                    }
+                }
+                let span = min(n - 1 - u, 1 + rand(min(400, n - 1 - u)))
+                adj[u].append(u + span)
+            }
+        }
+        let fused = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 3, strategy: .fusedBFL)
+        let grail = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 3, strategy: .grail)
+
+        var queries: [(Int, Int)] = []
+        queries.reserveCapacity(10_000)
+        for _ in 0..<10_000 { queries.append((rand(n), rand(n))) }
+
+        var posCount = 0
+        for (u, v) in queries {
+            let a = fused.canReach(from: u, to: v)
+            let b = grail.canReach(from: u, to: v)
+            #expect(a == b, "mismatch \(u)->\(v)")
+            if a { posCount += 1 }
+        }
+
+        let t0 = ContinuousClock.now
+        var sF = 0
+        for (u, v) in queries { if fused.canReach(from: u, to: v) { sF &+= 1 } }
+        let dF = t0.duration(to: .now)
+
+        let t1 = ContinuousClock.now
+        var sG = 0
+        for (u, v) in queries { if grail.canReach(from: u, to: v) { sG &+= 1 } }
+        let dG = t1.duration(to: .now)
+        #expect(sF == sG && sF == posCount)
+        let msF = Double(dF.components.seconds) * 1e3 + Double(dF.components.attoseconds) * 1e-15
+        let msG = Double(dG.components.seconds) * 1e3 + Double(dG.components.attoseconds) * 1e-15
+        let ratio = msG / max(msF, 1e-6)
+        print(
+            "REACHABILITY 3000-node DAG (10k queries, \(posCount) pos / \(10_000 - posCount) neg): "
+                + "GRAIL=\(Double(Int(msG * 100)) / 100) ms  "
+                + "Fused(O'Reach+BFL+GRAIL)=\(Double(Int(msF * 100)) / 100) ms "
+                + "(\(Double(Int(ratio * 100)) / 100)x)"
+        )
+    }
 }

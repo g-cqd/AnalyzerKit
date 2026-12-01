@@ -2,21 +2,24 @@ internal import AemiKernel
 
 /// Scalable reachability index over a directed graph fusing:
 /// 1. Tarjan SCC condensation (`AemiKernel.StronglyConnectedComponents`),
-/// 2. **TOPO-BFL**: topological level pruning (`topoLevel[u] >= topoLevel[v]` → `false` in 1 compare) plus
+/// 2. **O'Reach 64-hub positive reachability bitmasks** (Hanauer, Henzinger, Schulz, ALENEX 2021): top-64 highest-degree
+///    SCCs propagate `hubReachOut[u]` / `hubReachIn[v]` in $O(V + E)$; if `(hubReachOut[u] & hubReachIn[v]) != 0`,
+///    reachability is proved `true` in $O(1)$ without touching the DFS fallback!
+/// 3. **TOPO-BFL**: longest-path topological level pruning (`topoLevel[u] >= topoLevel[v]` → `false` in 1 compare) plus
 ///    **bidirectional 128-bit Bloom Filter Labeling** (`outBloom[u]` and `inBloom[v]`, Su et al. ACM TODS 2017 /
-///    TOPO-BFL 2022) with **positive-cut hub propagation** (`outBloom[u]` / `inBloom[v]` exact-subset checks when
-///    non-saturated) and **adaptive saturation gating** (skipping Bloom checks once a node's filter saturates),
-/// 3. **GRAIL** randomized post-order intervals (Yildirim, Chaoji, Zaki, VLDB 2010) for complementary structural
+///    TOPO-BFL 2022),
+/// 4. **GRAIL** randomized post-order intervals (Yildirim, Chaoji, Zaki, VLDB 2010) for complementary structural
 ///    pruning on deep/dense DAGs where Bloom filters saturate.
 ///
-/// Callers can select ``PruningStrategy/fusedBFL`` (default — combines topo-level + bidirectional 128-bit BFL + GRAIL),
-/// ``PruningStrategy/bfl`` (minimal index memory & build time), or ``PruningStrategy/grail`` (classical GRAIL oracle).
+/// Callers can select ``PruningStrategy/fusedBFL`` (default — combines O'Reach 64-hub positive bitmasks + topo-level +
+/// bidirectional 128-bit BFL + GRAIL), ``PruningStrategy/bfl`` (minimal index memory & build time), or
+/// ``PruningStrategy/grail`` (classical GRAIL oracle).
 ///
 /// Deterministic: SCC condensation sorts nodes and edges canonically and hash/shuffle seeds are fixed.
 public struct ReachabilityIndex: Sendable {
     /// Configurable pruning filter applied before the pruned condensed-DAG DFS fallback.
     public enum PruningStrategy: Sendable, Equatable {
-        /// Fuses topological level + bidirectional 128-bit BFL Bloom filter + GRAIL intervals (default).
+        /// Fuses O'Reach 64-hub positive bitmasks + topological level + bidirectional 128-bit BFL + GRAIL (default).
         case fusedBFL
         /// Topological level + bidirectional 128-bit BFL Bloom filter only (minimal memory & build time).
         case bfl
@@ -37,6 +40,10 @@ public struct ReachabilityIndex: Sendable {
     /// Longest-path topological level (`u -> v` implies `topoLevel[u] < topoLevel[v]`, and a node at the same
     /// level can never reach another node at the same level!).
     private let topoLevel: [Int32]
+    /// O'Reach 64-hub positive-cut masks: bit `k` set in `hubReachOut[u]` iff `u` reaches hub `k`,
+    /// and in `hubReachIn[v]` iff hub `k` reaches `v`. Non-zero AND proves `u ->* v` in O(1)!
+    private let hubReachOut: [UInt64]
+    private let hubReachIn: [UInt64]
     /// 128-bit BFL outgoing Bloom filter per SCC (`outBloom[u]` covers every SCC reachable from `u`).
     private let outBloomLo: [UInt64]
     private let outBloomHi: [UInt64]
@@ -46,7 +53,7 @@ public struct ReachabilityIndex: Sendable {
     /// Each SCC's deterministic 1-bit signature in the 128-bit Bloom space.
     private let selfBitLo: [UInt64]
     private let selfBitHi: [UInt64]
-    /// Exact 2-hop positive reachability bitset? Instead: GRAIL interval pairs `(minPost, post)` flattened.
+    /// GRAIL interval pairs `(minPost, post)` flattened.
     private let minPost: [Int]
     private let post: [Int]
     private let dimensions: Int
@@ -72,6 +79,8 @@ public struct ReachabilityIndex: Sendable {
             self.componentOf = []
             self.dag = []
             self.topoLevel = []
+            self.hubReachOut = []
+            self.hubReachIn = []
             self.outBloomLo = []
             self.outBloomHi = []
             self.inBloomLo = []
@@ -143,6 +152,8 @@ public struct ReachabilityIndex: Sendable {
             }
         }
 
+        var hubOut = [UInt64](repeating: 0, count: sccCount)
+        var hubIn = [UInt64](repeating: 0, count: sccCount)
         var sLo = [UInt64](repeating: 0, count: sccCount)
         var sHi = [UInt64](repeating: 0, count: sccCount)
         var outLo = [UInt64](repeating: 0, count: sccCount)
@@ -151,6 +162,23 @@ public struct ReachabilityIndex: Sendable {
         var inHi = [UInt64](repeating: 0, count: sccCount)
 
         if strategy != .grail {
+            // O'Reach 64-hub positive-cut labeling: pick up to 64 highest-degree SCCs (deterministic tie-break).
+            if strategy == .fusedBFL {
+                let hubCount = min(64, sccCount)
+                var ranked = Array(0..<sccCount)
+                ranked.sort { a, b in
+                    let da = indegree[a] + condensed[a].count
+                    let db = indegree[b] + condensed[b].count
+                    return da != db ? da > db : a < b
+                }
+                for bit in 0..<hubCount {
+                    let h = ranked[bit]
+                    let mask: UInt64 = 1 &<< UInt64(bit)
+                    hubOut[h] = mask
+                    hubIn[h] = mask
+                }
+            }
+
             for c in 0..<sccCount {
                 var rng = SplitMix64(seed: UInt64(c) &* 0x9E37_79B9_7F4A_7C15 ^ 0xBF10_2026_0000_0001)
                 let h = rng.next()
@@ -168,22 +196,28 @@ public struct ReachabilityIndex: Sendable {
             for c in topoOrder.reversed() {
                 var lo = outLo[c]
                 var hi = outHi[c]
+                var ho = hubOut[c]
                 for v in condensed[c] {
                     lo |= outLo[v]
                     hi |= outHi[v]
+                    ho |= hubOut[v]
                 }
                 outLo[c] = lo
                 outHi[c] = hi
+                hubOut[c] = ho
             }
             for c in topoOrder {
                 var lo = inLo[c]
                 var hi = inHi[c]
+                var hiMask = hubIn[c]
                 for p in revDag[c] {
                     lo |= inLo[p]
                     hi |= inHi[p]
+                    hiMask |= hubIn[p]
                 }
                 inLo[c] = lo
                 inHi[c] = hi
+                hubIn[c] = hiMask
             }
         }
 
@@ -242,6 +276,8 @@ public struct ReachabilityIndex: Sendable {
         self.componentOf = sccOf
         self.dag = condensed
         self.topoLevel = levelBySCC
+        self.hubReachOut = hubOut
+        self.hubReachIn = hubIn
         self.outBloomLo = outLo
         self.outBloomHi = outHi
         self.inBloomLo = inLo
@@ -258,6 +294,11 @@ public struct ReachabilityIndex: Sendable {
         let cs = componentOf[source]
         let ct = componentOf[target]
         if cs == ct { return true }
+
+        // O(1) O'Reach 64-hub positive cut: if any hub h satisfies cs ->* h ->* ct, reachability is guaranteed!
+        if strategy == .fusedBFL, (hubReachOut[cs] & hubReachIn[ct]) != 0 {
+            return true
+        }
         guard mayReach(cs, ct) else { return false }
 
         // Direct 1-hop fast path (zero allocation for immediate edges).
@@ -265,16 +306,20 @@ public struct ReachabilityIndex: Sendable {
             if v == ct { return true }
         }
 
-        // Pruned DFS on the condensed DAG.
+        // Pruned DFS on the condensed DAG (also checks O'Reach positive cut at each frontier hop).
+        let useHubs = strategy == .fusedBFL
+        let targetHubIn = useHubs ? hubReachIn[ct] : 0
         var visited: Set<Int> = [cs]
         var stack: [Int] = []
         stack.reserveCapacity(16)
         for v in dag[cs] where mayReach(v, ct) {
+            if useHubs, (hubReachOut[v] & targetHubIn) != 0 { return true }
             if visited.insert(v).inserted { stack.append(v) }
         }
         while let u = stack.popLast() {
             for v in dag[u] {
                 if v == ct { return true }
+                if useHubs, (hubReachOut[v] & targetHubIn) != 0 { return true }
                 if mayReach(v, ct), visited.insert(v).inserted {
                     stack.append(v)
                 }
