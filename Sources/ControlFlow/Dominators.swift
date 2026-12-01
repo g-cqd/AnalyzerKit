@@ -161,4 +161,135 @@ public struct DominatorTree: Sendable, Equatable {
         }
         return loops
     }
+
+    /// Computes the **post-dominator tree** of `graph` rooted at a virtual super-exit connected from all exit nodes
+    /// (returned, fellOff, threw, fatal).
+    ///
+    /// Node `a` post-dominates `b` iff every path from `b` to any function exit must pass through `a`
+    /// (for example, proving a resource release/cleanup `a` is guaranteed to execute after acquisition `b`).
+    public static func postDominators(_ graph: ControlFlowGraph) -> PostDominatorTree {
+        PostDominatorTree(graph)
+    }
+}
+
+/// Immediate post-dominators of a ``ControlFlowGraph`` (Cooper–Harvey–Kennedy over the reversed CFG rooted at a
+/// virtual super-exit). Node `a` post-dominates `b` iff every path from `b` to any exit passes through `a`.
+public struct PostDominatorTree: Sendable, Equatable {
+    private let virtualExit: Int
+    private let ipdomByNode: [Int]
+
+    public init(_ graph: ControlFlowGraph) {
+        let count = graph.nodes.count
+        let superExit = count
+        self.virtualExit = superExit
+        guard count > 0 else {
+            self.ipdomByNode = []
+            return
+        }
+
+        let total = count + 1
+        // Build reversed adjacency: for every edge u -> v in graph, add v -> u; plus superExit -> each exit node.
+        var revSucc = [[Int]](repeating: [], count: total)
+        var revPred = [[Int]](repeating: [], count: total)
+        for u in 0..<count {
+            if graph.nodes[u].successors.isEmpty {
+                revSucc[superExit].append(u)
+                revPred[u].append(superExit)
+            } else {
+                for edge in graph.nodes[u].successors {
+                    let v = edge.target
+                    revSucc[v].append(u)
+                    revPred[u].append(v)
+                }
+            }
+        }
+
+        // Compute RPO on the reversed CFG from `superExit`.
+        var visited = [Bool](repeating: false, count: total)
+        var postorder: [Int] = []
+        postorder.reserveCapacity(total)
+        var stack: [(node: Int, idx: Int)] = [(superExit, 0)]
+        visited[superExit] = true
+        while !stack.isEmpty {
+            let top = stack.count - 1
+            let u = stack[top].node
+            let ei = stack[top].idx
+            if ei < revSucc[u].count {
+                stack[top].idx = ei + 1
+                let v = revSucc[u][ei]
+                if !visited[v] {
+                    visited[v] = true
+                    stack.append((v, 0))
+                }
+            } else {
+                stack.removeLast()
+                postorder.append(u)
+            }
+        }
+        let rpo = Array(postorder.reversed())
+        var rpoIndex = [Int](repeating: -1, count: total)
+        for (i, node) in rpo.enumerated() { rpoIndex[node] = i }
+
+        let reachable = rpo.count
+        var preds = [[Int]](repeating: [], count: reachable)
+        for (i, node) in rpo.enumerated() {
+            for p in revPred[node] {
+                let pr = rpoIndex[p]
+                if pr >= 0 { preds[i].append(pr) }
+            }
+        }
+
+        var doms = [Int](repeating: -1, count: reachable)
+        doms[0] = 0
+
+        func intersect(_ b1: Int, _ b2: Int) -> Int {
+            var f1 = b1
+            var f2 = b2
+            while f1 != f2 {
+                while f1 > f2 { f1 = doms[f1] }
+                while f2 > f1 { f2 = doms[f2] }
+            }
+            return f1
+        }
+
+        var changed = true
+        while changed {
+            changed = false
+            for b in 1..<reachable {
+                var newIdom = -1
+                for p in preds[b] where doms[p] != -1 {
+                    newIdom = newIdom == -1 ? p : intersect(p, newIdom)
+                }
+                if newIdom != -1, doms[b] != newIdom {
+                    doms[b] = newIdom
+                    changed = true
+                }
+            }
+        }
+
+        var dense = [Int](repeating: -1, count: total)
+        for (i, node) in rpo.enumerated() where doms[i] >= 0 {
+            dense[node] = rpo[doms[i]]
+        }
+        self.ipdomByNode = dense
+    }
+
+    /// Immediate post-dominator of `node`, or `nil` if `node` exits directly or cannot reach any exit.
+    public func immediatePostDominator(of node: Int) -> Int? {
+        guard node >= 0, node < virtualExit else { return nil }
+        let d = ipdomByNode[node]
+        return (d >= 0 && d < virtualExit) ? d : nil
+    }
+
+    /// True when `a` post-dominates `b` (every path from `b` to any exit passes through `a`).
+    public func postDominates(_ a: Int, _ b: Int) -> Bool {
+        guard a >= 0, b >= 0, a < virtualExit, b < virtualExit, ipdomByNode[b] >= 0 else { return false }
+        var current = b
+        while true {
+            if current == a { return true }
+            let parent = ipdomByNode[current]
+            if parent < 0 || parent == virtualExit || parent == current { return false }
+            current = parent
+        }
+    }
 }
