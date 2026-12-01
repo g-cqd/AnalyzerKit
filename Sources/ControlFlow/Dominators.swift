@@ -1,3 +1,42 @@
+/// Shared Cooper–Harvey–Kennedy iterative immediate-dominator solver over a precomputed RPO ordering.
+private func computeCooperIdoms(rpo: [Int], predsByRPO: [[Int]], totalNodes: Int) -> [Int] {
+    let reachable = rpo.count
+    var doms = [Int](repeating: -1, count: reachable)
+    guard reachable > 0 else { return [Int](repeating: -1, count: totalNodes) }
+    doms[0] = 0
+
+    func intersect(_ b1: Int, _ b2: Int) -> Int {
+        var f1 = b1
+        var f2 = b2
+        while f1 != f2 {
+            while f1 > f2 { f1 = doms[f1] }
+            while f2 > f1 { f2 = doms[f2] }
+        }
+        return f1
+    }
+
+    var changed = true
+    while changed {
+        changed = false
+        for b in 1..<reachable {
+            var newIdom = -1
+            for p in predsByRPO[b] where doms[p] != -1 {
+                newIdom = newIdom == -1 ? p : intersect(p, newIdom)
+            }
+            if newIdom != -1, doms[b] != newIdom {
+                doms[b] = newIdom
+                changed = true
+            }
+        }
+    }
+
+    var dense = [Int](repeating: -1, count: totalNodes)
+    for (i, node) in rpo.enumerated() where doms[i] >= 0 {
+        dense[node] = rpo[doms[i]]
+    }
+    return dense
+}
+
 /// Immediate dominators, back-edges, and natural loops of a ``ControlFlowGraph``,
 /// computed by the Cooper–Harvey–Kennedy iterative algorithm over reverse postorder (RPO).
 ///
@@ -59,46 +98,9 @@ public struct DominatorTree: Sendable, Equatable {
             }
         }
 
-        var doms = [Int](repeating: -1, count: reachableCount)
-        doms[0] = 0
-
-        func intersect(_ b1: Int, _ b2: Int) -> Int {
-            var f1 = b1
-            var f2 = b2
-            while f1 != f2 {
-                while f1 > f2 { f1 = doms[f1] }
-                while f2 > f1 { f2 = doms[f2] }
-            }
-            return f1
-        }
-
-        var changed = true
-        while changed {
-            changed = false
-            for b in 1..<reachableCount {
-                var newIdom = -1
-                for p in preds[b] where doms[p] != -1 {
-                    if newIdom == -1 {
-                        newIdom = p
-                    } else {
-                        newIdom = intersect(p, newIdom)
-                    }
-                }
-                if newIdom != -1, doms[b] != newIdom {
-                    doms[b] = newIdom
-                    changed = true
-                }
-            }
-        }
-
-        var idomDense = [Int](repeating: -1, count: count)
-        for (i, node) in rpo.enumerated() where doms[i] >= 0 {
-            idomDense[node] = rpo[doms[i]]
-        }
-
         self.reversePostorder = rpo
         self.rpoByNode = rpoIndex
-        self.idomByNode = idomDense
+        self.idomByNode = computeCooperIdoms(rpo: rpo, predsByRPO: preds, totalNodes: count)
     }
 
     /// Immediate dominator of `node`, or `nil` if `node` is unreachable or out of range.
@@ -208,70 +210,30 @@ public struct PostDominatorTree: Sendable, Equatable {
         var visited = [Bool](repeating: false, count: total)
         var postorder: [Int] = []
         postorder.reserveCapacity(total)
-        var stack: [(node: Int, idx: Int)] = [(superExit, 0)]
+        var work: [(Int, Int)] = [(superExit, 0)]
         visited[superExit] = true
-        while !stack.isEmpty {
-            let top = stack.count - 1
-            let u = stack[top].node
-            let ei = stack[top].idx
-            if ei < revSucc[u].count {
-                stack[top].idx = ei + 1
-                let v = revSucc[u][ei]
-                if !visited[v] {
-                    visited[v] = true
-                    stack.append((v, 0))
+        while let last = work.last {
+            if last.1 < revSucc[last.0].count {
+                work[work.count - 1].1 += 1
+                let next = revSucc[last.0][last.1]
+                if !visited[next] {
+                    visited[next] = true
+                    work.append((next, 0))
                 }
             } else {
-                stack.removeLast()
-                postorder.append(u)
+                work.removeLast()
+                postorder.append(last.0)
             }
         }
         let rpo = Array(postorder.reversed())
         var rpoIndex = [Int](repeating: -1, count: total)
         for (i, node) in rpo.enumerated() { rpoIndex[node] = i }
 
-        let reachable = rpo.count
-        var preds = [[Int]](repeating: [], count: reachable)
+        var preds = [[Int]](repeating: [], count: rpo.count)
         for (i, node) in rpo.enumerated() {
-            for p in revPred[node] {
-                let pr = rpoIndex[p]
-                if pr >= 0 { preds[i].append(pr) }
-            }
+            preds[i] = revPred[node].compactMap { p in rpoIndex[p] >= 0 ? rpoIndex[p] : nil }
         }
-
-        var doms = [Int](repeating: -1, count: reachable)
-        doms[0] = 0
-
-        func intersect(_ b1: Int, _ b2: Int) -> Int {
-            var f1 = b1
-            var f2 = b2
-            while f1 != f2 {
-                while f1 > f2 { f1 = doms[f1] }
-                while f2 > f1 { f2 = doms[f2] }
-            }
-            return f1
-        }
-
-        var changed = true
-        while changed {
-            changed = false
-            for b in 1..<reachable {
-                var newIdom = -1
-                for p in preds[b] where doms[p] != -1 {
-                    newIdom = newIdom == -1 ? p : intersect(p, newIdom)
-                }
-                if newIdom != -1, doms[b] != newIdom {
-                    doms[b] = newIdom
-                    changed = true
-                }
-            }
-        }
-
-        var dense = [Int](repeating: -1, count: total)
-        for (i, node) in rpo.enumerated() where doms[i] >= 0 {
-            dense[node] = rpo[doms[i]]
-        }
-        self.ipdomByNode = dense
+        self.ipdomByNode = computeCooperIdoms(rpo: rpo, predsByRPO: preds, totalNodes: total)
     }
 
     /// Immediate post-dominator of `node`, or `nil` if `node` exits directly or cannot reach any exit.

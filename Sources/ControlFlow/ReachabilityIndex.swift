@@ -193,32 +193,29 @@ public struct ReachabilityIndex: Sendable {
                 inLo[c] = sLo[c]
                 inHi[c] = sHi[c]
             }
-            for c in topoOrder.reversed() {
-                var lo = outLo[c]
-                var hi = outHi[c]
-                var ho = hubOut[c]
-                for v in condensed[c] {
-                    lo |= outLo[v]
-                    hi |= outHi[v]
-                    ho |= hubOut[v]
+            func propagate(
+                order: [Int],
+                neighbors: [[Int]],
+                lo: inout [UInt64],
+                hi: inout [UInt64],
+                hub: inout [UInt64]
+            ) {
+                for c in order {
+                    var l = lo[c]
+                    var h = hi[c]
+                    var hb = hub[c]
+                    for w in neighbors[c] {
+                        l |= lo[w]
+                        h |= hi[w]
+                        hb |= hub[w]
+                    }
+                    lo[c] = l
+                    hi[c] = h
+                    hub[c] = hb
                 }
-                outLo[c] = lo
-                outHi[c] = hi
-                hubOut[c] = ho
             }
-            for c in topoOrder {
-                var lo = inLo[c]
-                var hi = inHi[c]
-                var hiMask = hubIn[c]
-                for p in revDag[c] {
-                    lo |= inLo[p]
-                    hi |= inHi[p]
-                    hiMask |= hubIn[p]
-                }
-                inLo[c] = lo
-                inHi[c] = hi
-                hubIn[c] = hiMask
-            }
+            propagate(order: Array(topoOrder.reversed()), neighbors: condensed, lo: &outLo, hi: &outHi, hub: &hubOut)
+            propagate(order: topoOrder, neighbors: revDag, lo: &inLo, hi: &inHi, hub: &hubIn)
         }
 
         // 5. Optional GRAIL interval labelings (built for `.fusedBFL` and `.grail`).
