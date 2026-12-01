@@ -55,6 +55,26 @@ public struct SectionBoundary: Hashable, Sendable {
     public let parent: Int
     /// What ends the section, shortened: the awaited expression (`fetch()`), or the call that releases.
     public let detail: String
+    /// For `.release`, the regions released at this boundary (empty for `.suspension` or an unknown release).
+    /// Lets callers distinguish releasing an inner lock (`nextID.withLock`) while an outer lock (`state.withLock`)
+    /// remains continuously held across a read and write.
+    public let releasedRegions: Set<Region>
+
+    public init(
+        kind: Kind,
+        line: Int,
+        section: Int,
+        parent: Int,
+        detail: String,
+        releasedRegions: Set<Region> = []
+    ) {
+        self.kind = kind
+        self.line = line
+        self.section = section
+        self.parent = parent
+        self.detail = detail
+        self.releasedRegions = releasedRegions
+    }
 }
 
 extension FunctionAccesses {
@@ -202,10 +222,22 @@ struct AccessRecording {
         opaqueCalls.append(OpaqueCall(after: accesses.count, line: line))
     }
 
-    mutating func boundary(_ kind: SectionBoundary.Kind, at node: some SyntaxProtocol, detail: some SyntaxProtocol) {
+    mutating func boundary(
+        _ kind: SectionBoundary.Kind,
+        at node: some SyntaxProtocol,
+        detail: some SyntaxProtocol,
+        releasedRegions: Set<Region> = []
+    ) {
         let line = converter.location(for: node.positionAfterSkippingLeadingTrivia).line
         boundaries.append(
-            SectionBoundary(kind: kind, line: line, section: nextSection, parent: section, detail: Self.short(detail))
+            SectionBoundary(
+                kind: kind,
+                line: line,
+                section: nextSection,
+                parent: section,
+                detail: Self.short(detail),
+                releasedRegions: releasedRegions
+            )
         )
         section = nextSection
         nextSection += 1

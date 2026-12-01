@@ -677,7 +677,8 @@ struct BodyWalker {
             if let call {
                 for (position, argument) in closureArguments(of: call) {
                     guard let regions = calleeSummary.calledClosures[position] else { continue }
-                    let inside = held + rebase(regions, receiver: receiver, arguments: arguments).sorted()
+                    let rebased = rebase(regions, receiver: receiver, arguments: arguments)
+                    let inside = held + rebased.sorted()
                     // A callee whose first act is to call the closure (`debugOnly { … }`) runs it at once: what the
                     // closure asserts first, the caller asserts.
                     if !wasActing, calleeSummary.callsClosureFirst.contains(position) { acted = false }
@@ -685,7 +686,9 @@ struct BodyWalker {
                     acted = true
                     // The callee releases what it held over the closure when the closure returns: a boundary here,
                     // as for a catalog `withLock`.
-                    if !regions.isEmpty, recording != nil { recording!.boundary(.release, at: call, detail: call) }
+                    if !rebased.isEmpty, recording != nil {
+                        recording!.boundary(.release, at: call, detail: call, releasedRegions: rebased)
+                    }
                 }
                 for (position, expression) in parameterArguments(of: call, key: key) {
                     guard let stored = calleeSummary.stores[position] else { continue }
@@ -865,7 +868,9 @@ struct BodyWalker {
 
     /// Releases `region`: the last hold of it, or, when none is held, a release of the caller's.
     private mutating func release(_ region: Region, from held: [Region]) -> [Region] {
-        if recording != nil, let anchor = currentAnchor { recording!.boundary(.release, at: anchor, detail: anchor) }
+        if recording != nil, let anchor = currentAnchor {
+            recording!.boundary(.release, at: anchor, detail: anchor, releasedRegions: [region])
+        }
         var remaining = held
         if let index = remaining.lastIndex(of: region) {
             remaining.remove(at: index)
