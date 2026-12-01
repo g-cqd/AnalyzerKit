@@ -3,6 +3,7 @@
 Release history for `analyzerkit`. Each release has a note in [`release-notes/`](release-notes/),
 which is also the body of its GitHub release.
 
+- [`v0.8.0`](release-notes/v0.8.0.md) (2026-12-01) — Renamed to `AnalyzerKit` (`g-cqd/Aemi`), full `AemiJSON` adoption, SIMD `LineIndex`, `CorpusResultCache`, `AemiRuntime` `LargeStack`/`AtomicBitmap`, `ControlFlow` parallel primitives, `solveWithConvergence`, `Mutex` in `Summaries`.
 - [`v0.7.0`](release-notes/v0.7.0.md) (2026-11-30) — `Primitives` catalog (v4), `Summaries` (`SelfStoreCycles`, demand-driven, slice-parsed), `ControlFlow` (`#if` clauses, CHK `DominatorTree`, RPO dataflow, GRAIL `ReachabilityIndex`), shared `--identity`, precision ratchet (ADR-0034).
 - [`v0.6.0`](release-notes/v0.6.0.md) (2026-11-29) — Bounded `ControlFlow` defer lowering, over-approximating `ProjectModel` test-target coverage (ADR-0033), `XcodeWorkspace`/`ReportScopeInput`/`AcceptanceFile`, security & disclosure docs.
 - [`v0.5.7`](release-notes/v0.5.7.md) (2026-11-25) — Adds `PRIVACY.md`, `THIRD_PARTY_LICENSES.md`, GPG verification docs in `SECURITY.md`, and exact dependency pins in `Package.swift`.

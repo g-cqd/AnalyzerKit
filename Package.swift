@@ -43,9 +43,9 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            revision: "e1d51a7d71c20f8440c4ccce7d687e8dee7ba8a7"
+            revision: "26c2a996442d1607370ea52610f97fe69fcddd8e"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "b0a21e0f42ee2490931fa12fd0f8e2c78ed3e127"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "1889f9e4697a39df43ef8c1ddaae66b60d008e02"),
     ],
     targets: [
         .target(
