@@ -3,6 +3,7 @@
 Release history for `analyzerkit`. Each release has a note in [`release-notes/`](release-notes/),
 which is also the body of its GitHub release.
 
+- [`v0.8.2`](release-notes/v0.8.2.md) (2026-12-01) — TOPO-BFL + O'Reach 64-hub `ReachabilityIndex` (`.fusedBFL`), `PostDominatorTree`, Aemi `1bd9267` / AemiJSON `187719d` / AemiProtobuf `05d5ec2` ring alignment.
 - [`v0.8.1`](release-notes/v0.8.1.md) (2026-12-01) — `SectionBoundary.releasedRegions` for nested-lock precision; Aemi `cc43d16` / AemiJSON `6a621cb` / AemiProtobuf `25b8feb` ring alignment.
 - [`v0.8.0`](release-notes/v0.8.0.md) (2026-12-01) — Renamed to `AnalyzerKit` (`g-cqd/Aemi`), full `AemiJSON` adoption, SIMD `LineIndex`, `CorpusResultCache`, `AemiRuntime` `LargeStack`/`AtomicBitmap`, `ControlFlow` parallel primitives, `solveWithConvergence`, `Mutex` in `Summaries`.
 - [`v0.7.0`](release-notes/v0.7.0.md) (2026-11-30) — `Primitives` catalog (v4), `Summaries` (`SelfStoreCycles`, demand-driven, slice-parsed), `ControlFlow` (`#if` clauses, CHK `DominatorTree`, RPO dataflow, GRAIL `ReachabilityIndex`), shared `--identity`, precision ratchet (ADR-0034).
