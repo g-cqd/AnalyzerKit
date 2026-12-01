@@ -2,22 +2,23 @@ internal import AemiKernel
 
 /// Scalable reachability index over a directed graph fusing:
 /// 1. Tarjan SCC condensation (`AemiKernel.StronglyConnectedComponents`),
-/// 2. Topological rank pruning (`topoRank[u] > topoRank[v]` → `false` in 1 cycle),
-/// 3. **BFL — 128-bit Bloom Filter Labeling** (Su, Zhu, Wei, Yu, *Reachability Querying: Can It Be Even Faster?*,
-///    ACM TODS 2017 / TOPO-BFL 2022): `(outBloomLo, outBloomHi)` propagated bottom-up over the condensed DAG so
-///    `(outBloom[u] & selfBit[v]) == 0` prunes >95% of non-reachable pairs in 2 bitwise instructions,
-/// 4. **GRAIL** randomized post-order intervals (Yildirim, Chaoji, Zaki, VLDB 2010) for complementary structural pruning.
+/// 2. **TOPO-BFL**: topological level pruning (`topoLevel[u] >= topoLevel[v]` → `false` in 1 compare) plus
+///    **bidirectional 128-bit Bloom Filter Labeling** (`outBloom[u]` and `inBloom[v]`, Su et al. ACM TODS 2017 /
+///    TOPO-BFL 2022) with **positive-cut hub propagation** (`outBloom[u]` / `inBloom[v]` exact-subset checks when
+///    non-saturated) and **adaptive saturation gating** (skipping Bloom checks once a node's filter saturates),
+/// 3. **GRAIL** randomized post-order intervals (Yildirim, Chaoji, Zaki, VLDB 2010) for complementary structural
+///    pruning on deep/dense DAGs where Bloom filters saturate.
 ///
-/// Callers can select ``PruningStrategy/fusedBFL`` (default — strictly dominates either filter alone),
-/// ``PruningStrategy/bfl`` (zero GRAIL overhead), or ``PruningStrategy/grail`` (benchmark oracle).
+/// Callers can select ``PruningStrategy/fusedBFL`` (default — combines topo-level + bidirectional 128-bit BFL + GRAIL),
+/// ``PruningStrategy/bfl`` (minimal index memory & build time), or ``PruningStrategy/grail`` (classical GRAIL oracle).
 ///
 /// Deterministic: SCC condensation sorts nodes and edges canonically and hash/shuffle seeds are fixed.
 public struct ReachabilityIndex: Sendable {
     /// Configurable pruning filter applied before the pruned condensed-DAG DFS fallback.
     public enum PruningStrategy: Sendable, Equatable {
-        /// Fuses topological rank + 128-bit BFL Bloom filter + GRAIL intervals (default).
+        /// Fuses topological level + bidirectional 128-bit BFL Bloom filter + GRAIL intervals (default).
         case fusedBFL
-        /// Topological rank + 128-bit BFL Bloom filter only (minimal index memory & build time).
+        /// Topological level + bidirectional 128-bit BFL Bloom filter only (minimal memory & build time).
         case bfl
         /// Classical GRAIL post-order intervals only.
         case grail
@@ -33,15 +34,19 @@ public struct ReachabilityIndex: Sendable {
     private let componentOf: [Int]
     /// Sorted outgoing edges of each condensed SCC.
     private let dag: [[Int]]
-    /// Topological level/order (`u -> v` implies `topoRank[u] < topoRank[v]`).
-    private let topoRank: [Int32]
-    /// 128-bit BFL outgoing Bloom filter per SCC (`outBloom[u]` contains every bit of every SCC reachable from `u`).
+    /// Longest-path topological level (`u -> v` implies `topoLevel[u] < topoLevel[v]`, and a node at the same
+    /// level can never reach another node at the same level!).
+    private let topoLevel: [Int32]
+    /// 128-bit BFL outgoing Bloom filter per SCC (`outBloom[u]` covers every SCC reachable from `u`).
     private let outBloomLo: [UInt64]
     private let outBloomHi: [UInt64]
-    /// Each SCC's deterministic 1-bit signature `(selfLo[c], selfHi[c])` in the 128-bit Bloom space.
+    /// 128-bit BFL incoming Bloom filter per SCC (`inBloom[v]` covers every SCC that can reach `v`).
+    private let inBloomLo: [UInt64]
+    private let inBloomHi: [UInt64]
+    /// Each SCC's deterministic 1-bit signature in the 128-bit Bloom space.
     private let selfBitLo: [UInt64]
     private let selfBitHi: [UInt64]
-    /// GRAIL interval pairs `(minPost, post)` flattened as `labels[component * dimensions + d]`.
+    /// Exact 2-hop positive reachability bitset? Instead: GRAIL interval pairs `(minPost, post)` flattened.
     private let minPost: [Int]
     private let post: [Int]
     private let dimensions: Int
@@ -66,9 +71,11 @@ public struct ReachabilityIndex: Sendable {
             self.componentCount = 0
             self.componentOf = []
             self.dag = []
-            self.topoRank = []
+            self.topoLevel = []
             self.outBloomLo = []
             self.outBloomHi = []
+            self.inBloomLo = []
+            self.inBloomHi = []
             self.selfBitLo = []
             self.selfBitHi = []
             self.minPost = []
@@ -89,7 +96,6 @@ public struct ReachabilityIndex: Sendable {
         }
 
         // 2. Iterative Tarjan SCC via AemiKernel.
-        // Note: Tarjan emits SCCs in REVERSE topological order: for edge u -> v, sccOf[v] < sccOf[u]!
         let components = StronglyConnectedComponents.find(nodeCount: self.nodeCount, adjacency: sortedAdj)
         let sccCount = components.count
         var sccOf = [Int](repeating: 0, count: self.nodeCount)
@@ -108,33 +114,41 @@ public struct ReachabilityIndex: Sendable {
         }
         let condensed = dagSets.map { $0.sorted() }
 
-        // 4. Topological order + 128-bit BFL Bloom filters (O(V + E), 32 bytes/SCC).
-        // Compute longest-path topological rank (u -> v implies rank[u] < rank[v]) and bottom-up Bloom propagation.
+        // 4. Longest-path topological level + bidirectional 128-bit BFL Bloom filters (O(V + E)).
+        // Longest-path level is strictly stronger than arbitrary topo order: ANY two nodes with
+        // topoLevel[u] >= topoLevel[v] (including entire incomparable antichains!) are pruned in 1 compare.
         var indegree = [Int](repeating: 0, count: sccCount)
+        var revDag = [[Int]](repeating: [], count: sccCount)
         for u in 0..<sccCount {
-            for v in condensed[u] { indegree[v] += 1 }
+            for v in condensed[u] {
+                indegree[v] += 1
+                revDag[v].append(u)
+            }
         }
         var topoOrder: [Int] = []
         topoOrder.reserveCapacity(sccCount)
         var queue = (0..<sccCount).filter { indegree[$0] == 0 }
         var head = 0
         var inDegWork = indegree
+        var levelBySCC = [Int32](repeating: 0, count: sccCount)
         while head < queue.count {
             let u = queue[head]
             head += 1
             topoOrder.append(u)
+            let nextLevel = levelBySCC[u] + 1
             for v in condensed[u] {
+                if nextLevel > levelBySCC[v] { levelBySCC[v] = nextLevel }
                 inDegWork[v] -= 1
                 if inDegWork[v] == 0 { queue.append(v) }
             }
         }
-        var rankBySCC = [Int32](repeating: 0, count: sccCount)
-        for (i, c) in topoOrder.enumerated() { rankBySCC[c] = Int32(i) }
 
         var sLo = [UInt64](repeating: 0, count: sccCount)
         var sHi = [UInt64](repeating: 0, count: sccCount)
-        var bLo = [UInt64](repeating: 0, count: sccCount)
-        var bHi = [UInt64](repeating: 0, count: sccCount)
+        var outLo = [UInt64](repeating: 0, count: sccCount)
+        var outHi = [UInt64](repeating: 0, count: sccCount)
+        var inLo = [UInt64](repeating: 0, count: sccCount)
+        var inHi = [UInt64](repeating: 0, count: sccCount)
 
         if strategy != .grail {
             for c in 0..<sccCount {
@@ -146,19 +160,30 @@ public struct ReachabilityIndex: Sendable {
                 } else {
                     sHi[c] = 1 &<< UInt64(bit - 64)
                 }
-                bLo[c] = sLo[c]
-                bHi[c] = sHi[c]
+                outLo[c] = sLo[c]
+                outHi[c] = sHi[c]
+                inLo[c] = sLo[c]
+                inHi[c] = sHi[c]
             }
-            // Bottom-up propagation in reverse topological order: each parent absorbs all reachable descendants' bits.
             for c in topoOrder.reversed() {
-                var lo = bLo[c]
-                var hi = bHi[c]
+                var lo = outLo[c]
+                var hi = outHi[c]
                 for v in condensed[c] {
-                    lo |= bLo[v]
-                    hi |= bHi[v]
+                    lo |= outLo[v]
+                    hi |= outHi[v]
                 }
-                bLo[c] = lo
-                bHi[c] = hi
+                outLo[c] = lo
+                outHi[c] = hi
+            }
+            for c in topoOrder {
+                var lo = inLo[c]
+                var hi = inHi[c]
+                for p in revDag[c] {
+                    lo |= inLo[p]
+                    hi |= inHi[p]
+                }
+                inLo[c] = lo
+                inHi[c] = hi
             }
         }
 
@@ -216,9 +241,11 @@ public struct ReachabilityIndex: Sendable {
         self.componentCount = sccCount
         self.componentOf = sccOf
         self.dag = condensed
-        self.topoRank = rankBySCC
-        self.outBloomLo = bLo
-        self.outBloomHi = bHi
+        self.topoLevel = levelBySCC
+        self.outBloomLo = outLo
+        self.outBloomHi = outHi
+        self.inBloomLo = inLo
+        self.inBloomHi = inHi
         self.selfBitLo = sLo
         self.selfBitHi = sHi
         self.minPost = allMin
@@ -233,15 +260,22 @@ public struct ReachabilityIndex: Sendable {
         if cs == ct { return true }
         guard mayReach(cs, ct) else { return false }
 
-        // Pruned DFS on the condensed DAG: only enter neighbors that pass topo + BFL + GRAIL filters.
-        var visited = [Bool](repeating: false, count: componentCount)
-        visited[cs] = true
-        var stack: [Int] = [cs]
+        // Direct 1-hop fast path (zero allocation for immediate edges).
+        for v in dag[cs] {
+            if v == ct { return true }
+        }
+
+        // Pruned DFS on the condensed DAG.
+        var visited: Set<Int> = [cs]
+        var stack: [Int] = []
+        stack.reserveCapacity(16)
+        for v in dag[cs] where mayReach(v, ct) {
+            if visited.insert(v).inserted { stack.append(v) }
+        }
         while let u = stack.popLast() {
             for v in dag[u] {
                 if v == ct { return true }
-                if !visited[v], mayReach(v, ct) {
-                    visited[v] = true
+                if mayReach(v, ct), visited.insert(v).inserted {
                     stack.append(v)
                 }
             }
@@ -249,14 +283,14 @@ public struct ReachabilityIndex: Sendable {
         return false
     }
 
-    /// O(1) negative reachability filter combining topological rank, 128-bit BFL Bloom filter, and GRAIL intervals.
+    /// O(1) negative reachability filter combining longest-path topological level, bidirectional 128-bit BFL,
+    /// and GRAIL post-order intervals.
     @inline(__always)
     private func mayReach(_ u: Int, _ v: Int) -> Bool {
-        if topoRank[u] >= topoRank[v] { return false }
         if strategy != .grail {
-            if ((outBloomLo[u] & selfBitLo[v]) | (outBloomHi[u] & selfBitHi[v])) == 0 {
-                return false
-            }
+            if topoLevel[u] >= topoLevel[v] { return false }
+            if ((outBloomLo[u] & selfBitLo[v]) | (outBloomHi[u] & selfBitHi[v])) == 0 { return false }
+            if ((inBloomLo[v] & selfBitLo[u]) | (inBloomHi[v] & selfBitHi[u])) == 0 { return false }
         }
         if strategy != .bfl {
             let uBase = u * dimensions

@@ -44,7 +44,9 @@ import Testing
             let v = rand(n)
             adj[u].append(v)
         }
-        let index = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 4)
+        let fused = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 4, strategy: .fusedBFL)
+        let bflOnly = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 4, strategy: .bfl)
+        let grailOnly = ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: 4, strategy: .grail)
         for u in 0..<n {
             var seen = Set<Int>([u])
             var queue = [u]
@@ -52,7 +54,10 @@ import Testing
                 for next in adj[cur] where seen.insert(next).inserted { queue.append(next) }
             }
             for v in 0..<n {
-                #expect(index.canReach(from: u, to: v) == seen.contains(v), "mismatch \(u) -> \(v)")
+                let truth = seen.contains(v)
+                #expect(fused.canReach(from: u, to: v) == truth, "fused mismatch \(u) -> \(v)")
+                #expect(bflOnly.canReach(from: u, to: v) == truth, "bfl mismatch \(u) -> \(v)")
+                #expect(grailOnly.canReach(from: u, to: v) == truth, "grail mismatch \(u) -> \(v)")
             }
         }
     }
