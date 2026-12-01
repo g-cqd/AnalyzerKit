@@ -1,3 +1,4 @@
+internal import AemiJSON
 internal import Foundation
 public import SwiftIfConfig
 public import SwiftSyntax
@@ -62,7 +63,7 @@ extension CompilationConditions {
     /// (with `-target`, `-sdk`, `-D` and `-swift-version` as the target is built). Exact for everything but
     /// `canImport`, which it does not carry.
     public static func compilerConfiguration(json: [UInt8]) throws -> StaticBuildConfiguration {
-        try JSONDecoder().decode(StaticBuildConfiguration.self, from: Data(json))
+        try AemiJSON.JSONDecoder().decode(StaticBuildConfiguration.self, from: json)
     }
 
     /// The modules an SDK provides: its Swift modules (`usr/lib/swift/*.swiftmodule`), its frameworks

@@ -1,3 +1,4 @@
+internal import AemiJSON
 internal import AemiKernel
 internal import SourceCorpus
 
@@ -48,7 +49,7 @@ public enum CorpusResultCache {
     ) -> T? {
         let path = filePath(location: location, pass: pass)
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-            let entry = try? JSONDecoder().decode(Envelope<T>.self, from: data),
+            let entry = try? AemiJSON.JSONDecoder().decode(Envelope<T>.self, from: [UInt8](data)),
             entry.key == key
         else { return nil }
         return entry.value
@@ -66,7 +67,7 @@ public enum CorpusResultCache {
         let dir = url.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Envelope(key: key, value: value))
+            let data = try AemiJSON.JSONEncoder().encode(Envelope(key: key, value: value))
             try data.write(to: url, options: .atomic)
         } catch {
             // Cache writes are best-effort.

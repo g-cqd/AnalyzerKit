@@ -1,3 +1,5 @@
+internal import AemiJSON
+
 #if canImport(FoundationEssentials)
     public import FoundationEssentials
 #else
@@ -127,7 +129,7 @@ public struct AcceptanceFile: Codable, Sendable, Equatable {
     public static func decode(_ data: Data, tool: String) throws(Failure) -> Self {
         guard data.count <= byteCap else { throw .malformed("larger than \(byteCap) bytes") }
         let file: Self
-        do { file = try JSONDecoder().decode(Self.self, from: data) } catch {
+        do { file = try AemiJSON.JSONDecoder().decode(Self.self, from: [UInt8](data)) } catch {
             throw .malformed(String(describing: error))
         }
         guard file.schemaVersion == currentVersion else { throw .unsupportedVersion(file.schemaVersion) }
@@ -144,8 +146,9 @@ public struct AcceptanceFile: Codable, Sendable, Equatable {
 
     /// The file's bytes: pretty-printed, keys sorted, a final newline; the same set always writes the same bytes.
     public func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var encoder = AemiJSON.JSONEncoder()
+        encoder.prettyPrinted = true
+        encoder.options.keyOrder = .sorted
         return try encoder.encode(self) + Data("\n".utf8)
     }
 

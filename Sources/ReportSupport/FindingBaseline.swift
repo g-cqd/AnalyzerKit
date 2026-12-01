@@ -1,3 +1,4 @@
+internal import AemiJSON
 internal import ProjectModel
 
 #if canImport(FoundationEssentials)
@@ -32,7 +33,7 @@ public struct FindingBaseline<Finding: Fingerprinted>: Sendable, Equatable {
     public init(decoding data: Data) throws(LoadFailure) {
         let file: BaselineFile
         do {
-            file = try JSONDecoder().decode(BaselineFile.self, from: data)
+            file = try AemiJSON.JSONDecoder().decode(BaselineFile.self, from: [UInt8](data))
         } catch {
             throw LoadFailure(description: String(describing: error))
         }
@@ -55,8 +56,9 @@ public struct FindingBaseline<Finding: Fingerprinted>: Sendable, Equatable {
 
     /// The file's bytes: pretty-printed with sorted keys, so the same set always writes the same bytes.
     public func encoded(tool: String) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var encoder = AemiJSON.JSONEncoder()
+        encoder.prettyPrinted = true
+        encoder.options.keyOrder = .sorted
         return try encoder.encode(BaselineFile(tool: tool, fingerprints: fingerprints, versioned: true))
     }
 }

@@ -121,6 +121,7 @@ let package = Package(
             dependencies: [
                 "SourceCorpus",
                 .product(name: "AemiFileSystem", package: "Aemi"),
+                .product(name: "AemiJSON", package: "AemiJSON"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
@@ -154,7 +155,11 @@ let package = Package(
         ),
         .target(
             name: "ReportSupport",
-            dependencies: ["SourceCorpus", "ProjectModel"],
+            dependencies: [
+                "SourceCorpus",
+                "ProjectModel",
+                .product(name: "AemiJSON", package: "AemiJSON"),
+            ],
             swiftSettings: strictSwiftSettings
         ),
         .target(
@@ -208,8 +213,16 @@ let package = Package(
             ],
             swiftSettings: strictSwiftSettings
         ),
-        .target(name: "WordPiece", swiftSettings: strictSwiftSettings),
-        .target(name: "SemanticEmbedding", dependencies: ["WordPiece"], swiftSettings: strictSwiftSettings),
+        .target(
+            name: "WordPiece",
+            dependencies: [.product(name: "AemiJSON", package: "AemiJSON")],
+            swiftSettings: strictSwiftSettings
+        ),
+        .target(
+            name: "SemanticEmbedding",
+            dependencies: ["WordPiece", .product(name: "AemiJSON", package: "AemiJSON")],
+            swiftSettings: strictSwiftSettings
+        ),
         .testTarget(
             name: "SemanticEmbeddingTests",
             dependencies: ["SemanticEmbedding"],

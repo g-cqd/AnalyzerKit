@@ -1,3 +1,4 @@
+internal import AemiJSON
 public import ProjectModel
 internal import SourceCorpus
 
@@ -353,18 +354,16 @@ extension ToolReportFormat {
 
     /// Deterministic pretty-printed JSON for report payloads.
     private static func encode(_ value: some Encodable) throws(ReportEncodingFailure) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data: Data
+        var encoder = AemiJSON.JSONEncoder()
+        encoder.prettyPrinted = true
+        encoder.options.keyOrder = .sorted
+        let bytes: [UInt8]
         do {
-            data = try encoder.encode(value)
+            bytes = try encoder.encodeToBytes(value)
         } catch {
             throw ReportEncodingFailure(reason: "\(error)")
         }
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw ReportEncodingFailure(reason: "the encoded report is not UTF-8")
-        }
-        return text
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

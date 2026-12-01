@@ -28,6 +28,7 @@
 // normalization and JSON vocabulary parsing, neither of which
 // FoundationEssentials offers, and it never runs off macOS anyway.
 #if canImport(CoreML)
+    internal import AemiJSON
     public import Foundation
 
     /// BERT WordPiece tokenization over a model bundle's `vocab.txt`.
@@ -84,25 +85,31 @@
                     if table[token] == nil { table[token] = id }
                 }
             }
+            struct TokenizerJSON: Decodable {
+                struct Model: Decodable { let vocab: [String: Int]? }
+                struct AddedToken: Decodable {
+                    let content: String?
+                    let id: Int?
+                }
+                let model: Model?
+                let added_tokens: [AddedToken]?
+            }
             // `tokenizer.json` is the source of both the fallback vocabulary and the
             // added-token literals; read it once.
             let jsonURL = bundleDir.appendingPathComponent("tokenizer.json")
-            let root: [String: Any]? =
+            let root: TokenizerJSON? =
                 (try? Data(contentsOf: jsonURL)).flatMap {
-                    try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-                } ?? nil
+                    try? AemiJSON.JSONDecoder().decode(TokenizerJSON.self, from: [UInt8]($0))
+                }
 
-            if table.isEmpty,
-                let model = root?["model"] as? [String: Any],
-                let vocab = model["vocab"] as? [String: Int]
-            {
+            if table.isEmpty, let vocab = root?.model?.vocab {
                 table = vocab
             }
             guard !table.isEmpty else { throw TokenizerError.noVocabulary(bundleDir.path) }
 
             var added: [String: Int] = [:]
-            for entry in (root?["added_tokens"] as? [[String: Any]]) ?? [] {
-                if let content = entry["content"] as? String, let id = entry["id"] as? Int {
+            for entry in root?.added_tokens ?? [] {
+                if let content = entry.content, let id = entry.id {
                     added[content] = id
                 }
             }

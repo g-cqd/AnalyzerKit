@@ -1,4 +1,5 @@
 #if canImport(CoreML)
+    internal import AemiJSON
     import CoreML
     public import Foundation
     import WordPiece
@@ -234,14 +235,17 @@
             return nil
         }
 
+        private struct HFConfig: Decodable {
+            let hidden_size: Int?
+            let d_model: Int?
+        }
+
         /// Read `hidden_size` (or T5 `d_model`) from a HF `config.json`.
         private static func readHiddenSize(from configURL: URL) -> Int? {
             guard let data = try? Data(contentsOf: configURL),
-                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let config = try? AemiJSON.JSONDecoder().decode(HFConfig.self, from: [UInt8](data))
             else { return nil }
-            if let hidden = json["hidden_size"] as? Int { return hidden }
-            if let hidden = json["d_model"] as? Int { return hidden }
-            return nil
+            return config.hidden_size ?? config.d_model
         }
     }
 

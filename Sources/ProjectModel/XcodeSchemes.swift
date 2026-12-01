@@ -1,3 +1,4 @@
+internal import AemiJSON
 internal import Foundation
 
 /// A shared or user scheme of an Xcode project or workspace: the test targets its test action runs, directly or through
@@ -87,17 +88,24 @@ public enum XcodeSchemeReader {
         return XcodeScheme(name: name, path: path, testTargets: targets, testPlans: plans)
     }
 
+    private struct TestPlanFile: Decodable {
+        struct Entry: Decodable {
+            struct Target: Decodable { let name: String? }
+            let enabled: Bool?
+            let target: Target?
+        }
+        let testTargets: [Entry]?
+    }
+
     /// The enabled test targets of a `.xctestplan`, by name; nil when it cannot be read.
     public static func testPlanTargets(_ path: String) -> [String]? {
         guard let data = FileManager.default.contents(atPath: path),
-            let plan = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let entries = plan["testTargets"] as? [[String: Any]]
+            let plan = try? AemiJSON.JSONDecoder().decode(TestPlanFile.self, from: [UInt8](data)),
+            let entries = plan.testTargets
         else { return nil }
         return entries.compactMap { entry in
-            guard (entry["enabled"] as? Bool) != false, let target = entry["target"] as? [String: Any] else {
-                return nil
-            }
-            return target["name"] as? String
+            guard entry.enabled != false else { return nil }
+            return entry.target?.name
         }
     }
 
