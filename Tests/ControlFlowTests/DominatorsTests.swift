@@ -151,4 +151,68 @@ import Testing
             }
         }
     }
+
+    @Test func `control dependence graph captures diamond branches, early-return guards and loops`() {
+        // 0 (branch) -> 1 (then) -> 3 (join/exit), 0 -> 2 (else) -> 3 (join/exit)
+        let diamond = ControlFlowGraph(nodes: [
+            .init(
+                id: 0,
+                kind: .entry,
+                line: 1,
+                syntax: nil,
+                isDeferred: false,
+                successors: [
+                    .init(kind: .next, target: 1), .init(kind: .next, target: 2),
+                ]
+            ),
+            .init(
+                id: 1,
+                kind: .statement,
+                line: 2,
+                syntax: nil,
+                isDeferred: false,
+                successors: [.init(kind: .next, target: 3)]
+            ),
+            .init(
+                id: 2,
+                kind: .statement,
+                line: 3,
+                syntax: nil,
+                isDeferred: false,
+                successors: [.init(kind: .next, target: 3)]
+            ),
+            .init(id: 3, kind: .exit(.fellOff), line: 4, syntax: nil, isDeferred: false, successors: []),
+        ])
+        let cdg = DominatorTree.postDominators(diamond).controlDependence(diamond)
+        #expect(cdg.isControlDependent(1, on: 0))
+        #expect(cdg.isControlDependent(2, on: 0))
+        #expect(!cdg.isControlDependent(3, on: 0))
+
+        // Early-return guard: 0 (guard) -> 1 (early exit), 0 -> 2 (guarded write) -> 3 (exit)
+        let guarded = ControlFlowGraph(nodes: [
+            .init(
+                id: 0,
+                kind: .entry,
+                line: 1,
+                syntax: nil,
+                isDeferred: false,
+                successors: [
+                    .init(kind: .next, target: 1), .init(kind: .next, target: 2),
+                ]
+            ),
+            .init(id: 1, kind: .exit(.fellOff), line: 2, syntax: nil, isDeferred: false, successors: []),
+            .init(
+                id: 2,
+                kind: .statement,
+                line: 3,
+                syntax: nil,
+                isDeferred: false,
+                successors: [.init(kind: .next, target: 3)]
+            ),
+            .init(id: 3, kind: .exit(.fellOff), line: 4, syntax: nil, isDeferred: false, successors: []),
+        ])
+        let gCdg = DominatorTree.postDominators(guarded).controlDependence(guarded)
+        #expect(gCdg.isControlDependent(2, on: 0))
+        #expect(gCdg.isControlDependent(1, on: 0))
+    }
 }

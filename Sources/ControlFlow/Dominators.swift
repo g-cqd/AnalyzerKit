@@ -254,4 +254,62 @@ public struct PostDominatorTree: Sendable, Equatable {
             current = parent
         }
     }
+
+    /// Computes the Control Dependence Graph (Cytron, Ferrante, Rosen, Wegman & Zadeck, ACM TOPLAS 1991).
+    ///
+    /// Node `y` is control-dependent on branch `x` iff there exists an edge `x -> s` in `graph` such that
+    /// `y` post-dominates `s`, and `y` does not strictly post-dominate `x` (equivalently, `y` lies on the
+    /// post-dominator chain from `s` up to, and excluding, `ipdom(x)`).
+    public func controlDependence(_ graph: ControlFlowGraph) -> ControlDependenceGraph {
+        ControlDependenceGraph(graph: graph, postDominators: self)
+    }
+}
+
+/// Control Dependence Graph over a ``ControlFlowGraph`` (Cytron et al., ACM TOPLAS 1991).
+///
+/// Answers both `controllers(of:)` (which branch nodes decide whether `node` executes) and
+/// `controlled(by:)` (which nodes are directly control-dependent on branch `branch`).
+public struct ControlDependenceGraph: Sendable, Equatable {
+    private let controllersByNode: [[Int]]
+    private let controlledByBranch: [[Int]]
+
+    public init(graph: ControlFlowGraph, postDominators: PostDominatorTree? = nil) {
+        let count = graph.nodes.count
+        let pdom = postDominators ?? PostDominatorTree(graph)
+        var controllers = [Set<Int>](repeating: [], count: count)
+        var controlled = [Set<Int>](repeating: [], count: count)
+
+        for x in 0..<count {
+            let succs = graph.nodes[x].successors
+            guard succs.count > 1 else { continue }
+            let stop = pdom.immediatePostDominator(of: x)
+            for edge in succs {
+                var runner: Int? = edge.target
+                while let y = runner, y != stop {
+                    controllers[y].insert(x)
+                    controlled[x].insert(y)
+                    runner = pdom.immediatePostDominator(of: y)
+                }
+            }
+        }
+        self.controllersByNode = controllers.map { $0.sorted() }
+        self.controlledByBranch = controlled.map { $0.sorted() }
+    }
+
+    /// Sorted branch node ids that directly control execution of `node`.
+    public func controllers(of node: Int) -> [Int] {
+        guard node >= 0, node < controllersByNode.count else { return [] }
+        return controllersByNode[node]
+    }
+
+    /// Sorted node ids directly control-dependent on branch `branch`.
+    public func controlled(by branch: Int) -> [Int] {
+        guard branch >= 0, branch < controlledByBranch.count else { return [] }
+        return controlledByBranch[branch]
+    }
+
+    /// True iff `node` is directly control-dependent on `branch`.
+    public func isControlDependent(_ node: Int, on branch: Int) -> Bool {
+        controllers(of: node).contains(branch)
+    }
 }
