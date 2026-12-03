@@ -34,7 +34,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.7.6"),
-        .package(url: "https://github.com/g-cqd/Aemi.git", revision: "4d4a77442b3362812362877fd2a81cfef5c2fa47"),
+        .package(url: "https://github.com/g-cqd/Aemi.git", revision: "18e5b940fbde1cbcd013581d7f8c0a50d9400ce6"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
         .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
         .package(
@@ -43,9 +43,9 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            revision: "a16462faa6a14d0e5d4ac1dddf733c00a23cab2f"
+            revision: "06c2f6da44930b168d2a3fcd88d63ef5a2bdd355"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "e35f008ad0616254dd39c52491533440c0f2cab3"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", revision: "a4489d1cef03519606dcadcf622feeaf9579c737"),
     ],
     targets: [
         .target(
