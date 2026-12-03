@@ -1,4 +1,5 @@
 internal import AemiJSONCore
+internal import AemiText
 internal import OrderedCollections
 internal import SourceCorpus
 
@@ -262,18 +263,9 @@ public enum SharedConfiguration {
         return layers
     }
 
-    /// The Levenshtein distance between two short names.
+    /// The Levenshtein distance between two short names (delegated to `AemiText.editDistance`).
     static func editDistance(_ a: String, _ b: String) -> Int {
-        let a = Array(a.utf8), b = Array(b.utf8)
-        var previous = Array(0...b.count)
-        for (i, x) in a.enumerated() {
-            var current = [i + 1] + [Int](repeating: 0, count: b.count)
-            for (j, y) in b.enumerated() {
-                current[j + 1] = min(previous[j + 1] + 1, current[j] + 1, previous[j] + (x == y ? 0 : 1))
-            }
-            previous = current
-        }
-        return previous[b.count]
+        AemiText.editDistance(Array(a.utf8), Array(b.utf8))
     }
 
     private static func check(
