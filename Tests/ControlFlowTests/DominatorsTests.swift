@@ -152,6 +152,65 @@ import Testing
         }
     }
 
+    /// Cytron et al. (1991) build control dependence by walking the post-dominator tree; the definition it must
+    /// agree with (Ferrante, Ottenstein & Warren 1987): `y` depends on branch `x` when `y` post-dominates a successor
+    /// of `x` and does not strictly post-dominate `x`. Post-dominance here is brute force too: every path from the
+    /// node to an exit passes through `y`.
+    @Test func `control dependence matches its definition by brute-force post-dominance on 200 random CFGs`() {
+        var state: UInt64 = 0xC0DE_D3E9
+        func next() -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) & 0x7FFF_FFFF)
+        }
+        var dependences = 0
+        for _ in 0..<200 {
+            let n = (next() % 12) + 2
+            var nodes: [ControlFlowGraph.Node] = []
+            for i in 0..<n {
+                var edges: [ControlFlowGraph.Edge] = []
+                if i < n - 1 {
+                    for _ in 0..<(next() % 4) {
+                        edges.append(ControlFlowGraph.Edge(kind: .next, target: next() % n))
+                    }
+                }
+                let kind: ControlFlowGraph.NodeKind = i == 0 ? .entry : (edges.isEmpty ? .exit(.fellOff) : .statement)
+                nodes.append(
+                    ControlFlowGraph.Node(id: i, kind: kind, line: i, syntax: nil, isDeferred: false, successors: edges)
+                )
+            }
+            let cfg = ControlFlowGraph(nodes: nodes)
+            let cdg = DominatorTree.postDominators(cfg).controlDependence(cfg)
+
+            func reachesExit(from start: Int, avoiding forbidden: Int?) -> Bool {
+                if start == forbidden { return false }
+                var seen: Set<Int> = [start]
+                var stack = [start]
+                while let u = stack.popLast() {
+                    if nodes[u].successors.isEmpty { return true }
+                    for v in nodes[u].successors.map(\.target) where v != forbidden && seen.insert(v).inserted {
+                        stack.append(v)
+                    }
+                }
+                return false
+            }
+            // Only nodes that reach an exit have post-dominators; control dependence is defined among them.
+            let live = (0..<n).filter { reachesExit(from: $0, avoiding: nil) }
+            func postDominates(_ y: Int, _ x: Int) -> Bool { !reachesExit(from: x, avoiding: y) }
+
+            for x in live where Set(nodes[x].successors.map(\.target)).count > 1 {
+                for y in live {
+                    let expected =
+                        nodes[x].successors.contains { live.contains($0.target) && postDominates(y, $0.target) }
+                        && !(y != x && postDominates(y, x))
+                    if expected { dependences += 1 }
+                    #expect(cdg.isControlDependent(y, on: x) == expected, "cdg mismatch y=\(y) x=\(x) in \(n) nodes")
+                    #expect(cdg.controlled(by: x).contains(y) == expected)
+                }
+            }
+        }
+        #expect(dependences > 200, "the random CFGs exercise control dependence: \(dependences)")
+    }
+
     @Test func `control dependence graph captures diamond branches, early-return guards and loops`() {
         // 0 (branch) -> 1 (then) -> 3 (join/exit), 0 -> 2 (else) -> 3 (join/exit)
         let diamond = ControlFlowGraph(nodes: [
