@@ -125,4 +125,58 @@ import Testing
                 + "(\(Double(Int(ratio * 100)) / 100)x)"
         )
     }
+
+    /// The pruning filters can only answer "yes" from a proof (a shared hub, a reached interval) and "no" from a
+    /// refutation (a level, a Bloom bit, an interval); a filter wrong in either direction shows on graphs larger than
+    /// its bit budget (64 hubs, 128 Bloom bits). 60 graphs of 50 to 900 nodes, sparse to dense, layered or random,
+    /// every strategy at 1, 3 and 8 GRAIL dimensions, against BFS on 400 sampled pairs each.
+    @Test func `every strategy matches BFS on 60 random graphs past the hub and Bloom budgets`() {
+        var state: UInt64 = 0x5EED_0F_6EA9
+        func rand(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        var positives = 0
+        var checked = 0
+        for round in 0..<60 {
+            let n = 50 + rand(850)
+            let edges = n * (1 + rand(4)) / (1 + rand(2))
+            var adj = [[Int]](repeating: [], count: n)
+            let layered = round % 2 == 0
+            for _ in 0..<edges {
+                let u = rand(n)
+                // Layered: mostly forward edges, a deep DAG with a few cycles; otherwise uniform.
+                let v = layered && rand(20) != 0 ? min(n - 1, u + 1 + rand(8)) : rand(n)
+                adj[u].append(v)
+            }
+            let indexes = [ReachabilityIndex.PruningStrategy.fusedBFL, .bfl, .grail].flatMap { strategy in
+                [1, 3, 8].map {
+                    (strategy, $0, ReachabilityIndex(nodeCount: n, adjacency: adj, dimensions: $0, strategy: strategy))
+                }
+            }
+            for _ in 0..<400 {
+                let u = rand(n)
+                let v = rand(n)
+                var seen = [Bool](repeating: false, count: n)
+                seen[u] = true
+                var queue = [u]
+                while let cur = queue.popLast() {
+                    for next in adj[cur] where !seen[next] {
+                        seen[next] = true
+                        queue.append(next)
+                    }
+                }
+                if seen[v] { positives += 1 }
+                checked += 1
+                for (strategy, dimensions, index) in indexes {
+                    #expect(
+                        index.canReach(from: u, to: v) == seen[v],
+                        "\(strategy) d=\(dimensions) n=\(n) round \(round): \(u) -> \(v)"
+                    )
+                }
+            }
+        }
+        // Both answers are exercised: neither all-reachable nor all-disconnected graphs.
+        #expect(positives > checked / 10 && positives < checked * 9 / 10, "\(positives) of \(checked) reachable")
+    }
 }
