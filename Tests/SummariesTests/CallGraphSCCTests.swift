@@ -62,4 +62,68 @@ import Testing
         #expect(summaries.rounds <= 2)
         #expect(summaries.inconclusive.isEmpty)
     }
+
+    /// The SCC-ordered fixpoint (Bourdoncle 1993) must reach the least fixpoint, whatever the call graph's shape: on
+    /// random programs of 30 methods calling each other (mutual recursion, self-recursion, long chains), a method
+    /// stores its parameter in `self.cb` exactly when a chain of calls passing the parameter reaches a method that
+    /// stores it, which a BFS over the call graph decides. The fixpoint must agree on every method, within the round
+    /// bound, without an inconclusive one.
+    @Test func `random call graphs with recursion reach the fixpoint a BFS over the calls predicts`() {
+        var state: UInt64 = 0xB0D_C0DE
+        func rand(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        var storing = 0
+        var cyclic = 0
+        for round in 0..<40 {
+            let n = 30
+            var calls = [[Int]](repeating: [], count: n)
+            var sinks = Set<Int>()
+            for f in 0..<n {
+                if rand(8) == 0 { sinks.insert(f) }
+                for _ in 0..<rand(3) {
+                    // Mostly calls to later methods (chains), some to earlier ones (recursion).
+                    let g = rand(4) == 0 ? rand(n) : min(n - 1, f + 1 + rand(5))
+                    calls[f].append(g)
+                }
+            }
+            var body = "final class Box {\n    var cb: (() -> Void)?\n"
+            for f in 0..<n {
+                var statements = calls[f].map { "f\($0)(x)" }
+                if sinks.contains(f) { statements.append("cb = x") }
+                body += "    func f\(f)(_ x: @escaping () -> Void) { \(statements.joined(separator: "; ")) }\n"
+            }
+            body += "}\n"
+            let summaries = Summaries(Program(sources: [(path: "R\(round).swift", source: body)], conditions: .init()))
+            #expect(summaries.inconclusive.isEmpty, "round \(round): inconclusive \(summaries.inconclusive.count)")
+            for f in 0..<n {
+                var seen: Set<Int> = [f]
+                var stack = [f]
+                var reaches = false
+                while let u = stack.popLast() {
+                    if sinks.contains(u) { reaches = true }
+                    for v in calls[u] where seen.insert(v).inserted { stack.append(v) }
+                }
+                if seen.count > 1,
+                    calls[f].contains(where: { g in
+                        var back: Set<Int> = [g]
+                        var work = [g]
+                        while let u = work.popLast() {
+                            if u == f { return true }
+                            for v in calls[u] where back.insert(v).inserted { work.append(v) }
+                        }
+                        return false
+                    })
+                {
+                    cyclic += 1
+                }
+                if reaches { storing += 1 }
+                let key = FunctionKey(type: "Box", name: "f\(f)", labels: ["_"])
+                let stored = summaries[key]?.stores[0]?.contains(.member("self.cb")) ?? false
+                #expect(stored == reaches, "round \(round): f\(f) stores \(stored), the call graph says \(reaches)")
+            }
+        }
+        #expect(storing > 100 && cyclic > 50, "the programs exercise both answers and recursion: \(storing), \(cyclic)")
+    }
 }

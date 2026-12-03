@@ -21,6 +21,8 @@ let package = Package(
             dependencies: [
                 .product(name: "Benchmark", package: "package-benchmark"),
                 .product(name: "ControlFlow", package: "analyzerkit"),
+                .product(name: "ProjectModel", package: "analyzerkit"),
+                .product(name: "Summaries", package: "analyzerkit"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
             ],

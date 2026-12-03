@@ -1,5 +1,7 @@
 import Benchmark
 import ControlFlow
+import ProjectModel
+import Summaries
 import SwiftParser
 import SwiftSyntax
 
@@ -137,5 +139,18 @@ let benchmarks: @Sendable () -> Void = {
     let post = PostDominatorTree(function)
     Benchmark("control dependence \(function.nodes.count)-node CFG") { benchmark in
         for _ in benchmark.scaledIterations { blackHole(ControlDependenceGraph(graph: function, postDominators: post)) }
+    }
+
+    // Interprocedural summaries over a 300-method call chain with recursion every tenth method: the bottom-up SCC
+    // schedule (Bourdoncle 1993) settles it in two rounds where round-synchronous iteration takes one per hop.
+    var chain = "final class Box {\n    var cb: (() -> Void)?\n    func f0(_ x: @escaping () -> Void) { cb = x }\n"
+    for f in 1..<300 {
+        let back = f % 10 == 0 ? "; f\(f + 1 < 300 ? f + 1 : f)(x)" : ""
+        chain += "    func f\(f)(_ x: @escaping () -> Void) { f\(f - 1)(x)\(back) }\n"
+    }
+    chain += "}\n"
+    let program = Program(sources: [(path: "Chain.swift", source: chain)], conditions: .init())
+    Benchmark("summaries 300-method chain with recursion") { benchmark in
+        for _ in benchmark.scaledIterations { blackHole(Summaries(program).rounds) }
     }
 }
