@@ -121,6 +121,19 @@ let benchmarks: @Sendable () -> Void = {
     Benchmark("post-dominators \(function.nodes.count)-node CFG") { benchmark in
         for _ in benchmark.scaledIterations { blackHole(PostDominatorTree(function)) }
     }
+    // The worklist solver (Kildall 1973; Kam & Ullman 1976) on a gen/kill bit-vector problem over the same CFG.
+    var bits = Generator(state: 5)
+    let gen = function.nodes.map { _ in UInt64(1) << UInt64(bits.next(64)) }
+    let kill = function.nodes.map { _ in UInt64(bits.next(1 << 16)) << UInt64(bits.next(48)) }
+    Benchmark("dataflow gen/kill \(function.nodes.count)-node CFG") { benchmark in
+        for _ in benchmark.scaledIterations {
+            blackHole(
+                function.solveWithConvergence(initial: UInt64(0), join: { $0 | $1 }) { node, _, state in
+                    (state & ~kill[node.id]) | gen[node.id]
+                }
+            )
+        }
+    }
     let post = PostDominatorTree(function)
     Benchmark("control dependence \(function.nodes.count)-node CFG") { benchmark in
         for _ in benchmark.scaledIterations { blackHole(ControlDependenceGraph(graph: function, postDominators: post)) }
