@@ -45,6 +45,24 @@ public enum SourcePath {
         absolute(path, in: FileManager.default.currentDirectoryPath)
     }
 
+    /// Whether `path` escapes `root` through a link: lexically inside `root` (as spelled, made absolute), but resolving
+    /// outside it. A checkout can commit `Sources/x.swift -> /etc/passwd`; a tool handed that path explicitly (a list
+    /// of changed files) would otherwise read the target. A path spelled outside `root` is the caller's choice and is
+    /// not an escape.
+    /// - Complexity: two ``canonical(_:)`` lookups.
+    public static func escapes(_ path: String, root: String) -> Bool {
+        let lexicalRoot = URL(fileURLWithPath: root).standardized.path
+        let spelled = URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: lexicalRoot + "/")).standardized.path
+        guard isWithin(spelled, lexicalRoot) || isWithin(spelled, canonical(root)) else { return false }
+        return !isWithin(canonical(spelled), canonical(root))
+    }
+
+    /// Whether `path` is `root` or below it, both absolute and standardized.
+    static func isWithin(_ path: String, _ root: String) -> Bool {
+        let base = root.hasSuffix("/") ? String(root.dropLast()) : root
+        return path == base || path.hasPrefix(base + "/") || base.isEmpty
+    }
+
     /// Canonicalizes every path and drops repeats, keeping first-seen order so the corpus is deterministic
     /// for a given argument list.
     /// - Complexity: O(*n*) canonicalizations and hash insertions.
