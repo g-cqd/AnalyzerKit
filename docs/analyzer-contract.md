@@ -134,6 +134,7 @@ TOOL analyze . --baseline base.json --only-from changed.txt --strict
 | `64` | Usage error: a bad argument, a path that does not exist, no Swift file under the paths, an unreadable `--only-from` file. |
 | `70` | Nothing was analyzed. If every file was skipped (unreadable, not UTF-8, over 10 MiB), the report is still printed, with a note per file, and standard output is not empty. If the run itself failed or was cancelled, standard output is empty. |
 | `74` | An output file could not be written (a baseline, or a `--fix` result). |
+| `75` | A whole-job limit stopped the run: more files than `ANALYZER_MAX_FILES` (250 000), more source bytes than `ANALYZER_MAX_BYTES` (4 GiB), or longer than `ANALYZER_TIME_LIMIT` seconds (3600) from the first scan. Set by the environment only, never by the project's configuration; `0` turns one off. |
 | `78` | Invalid configuration (including an unknown or repeated key), or a missing or malformed baseline. |
 
 A cancelled run reports no findings and exits `70` rather than looking clean: an analysis of a partial corpus does not report

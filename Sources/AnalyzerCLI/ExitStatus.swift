@@ -12,6 +12,9 @@ public enum ExitStatus: Int32, Sendable, CaseIterable {
     case internalFailure = 70
     /// An output the run was asked to write could not be written.
     case outputFailure = 74
+    /// A whole-job limit stopped the run (`ANALYZER_MAX_FILES`, `ANALYZER_MAX_BYTES`, `ANALYZER_TIME_LIMIT`): what was
+    /// analyzed is not the whole, so neither success nor findings.
+    case limitReached = 75
     /// A configuration or baseline file that cannot be read or is invalid.
     case badConfiguration = 78
 }

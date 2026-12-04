@@ -101,6 +101,8 @@ final class Shard: @unchecked Sendable {
         defer { close(descriptor) }
         var status = stat()
         guard unsafe fstat(descriptor, &status) == 0 else { return .corrupt }
+        // Facts another account could have written are not trusted: a shard must be ours and writable by no one else.
+        guard FactsStore.isTrusted(owner: status.st_uid, mode: status.st_mode) else { return .corrupt }
         let size = Int(status.st_size)
         guard size > 0, let map = try? RawFileMap(fileDescriptor: descriptor, capacity: size) else { return .corrupt }
         let bytes = unsafe map.region(offset: 0, count: size)
@@ -295,6 +297,10 @@ enum FactsStore {
     /// holding nothing but a v1 `facts.json`. Anything else is left alone. Returns why the cache cannot be used, if so.
     static func prepareRoot(_ root: String) -> String? {
         let manager = FileManager.default
+        var status = stat()
+        if unsafe stat(root, &status) == 0, !isTrusted(owner: status.st_uid, mode: status.st_mode) {
+            return "the cache path \(root) belongs to another account or is writable by others; no cache was used"
+        }
         if manager.fileExists(atPath: root), !Self.isDirectory(root) {
             guard isVersionOneCache(root) else {
                 return "the cache path \(root) is a file that is not a cache; it was left alone and no cache was used"
@@ -312,6 +318,12 @@ enum FactsStore {
             }
         }
         return nil
+    }
+
+    /// Whether a cache file or directory may be trusted: owned by the running account, and not writable by its group
+    /// or by others (who could otherwise plant facts that hide findings).
+    static func isTrusted(owner: uid_t, mode: mode_t, account: uid_t = getuid()) -> Bool {
+        owner == account && mode & mode_t(0o022) == 0
     }
 
     /// Removes the least recently used workspaces and index databases, then the current workspace's oldest shards, until

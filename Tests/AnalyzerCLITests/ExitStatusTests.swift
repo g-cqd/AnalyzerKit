@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct ExitStatusTests {
     @Test func `the statuses are the sysexits values every consumer reads`() {
-        #expect(ExitStatus.allCases.map(\.rawValue) == [0, 1, 64, 70, 74, 78])
+        #expect(ExitStatus.allCases.map(\.rawValue) == [0, 1, 64, 70, 74, 75, 78])
     }
 
     @Test func `an error fails a run; a warning only with strict; a note never`() {

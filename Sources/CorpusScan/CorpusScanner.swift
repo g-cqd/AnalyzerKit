@@ -159,6 +159,10 @@ public enum CorpusScanner {
         extract: @escaping @Sendable (_ path: String, _ bytes: [UInt8]) -> Facts
     ) async throws -> CorpusScan<Facts> {
         let canonical = SourcePath.canonicalized(paths)
+        // The whole job's limits (``JobLimits``): the deadline starts with the first scan, and a corpus with more
+        // files than the limit is refused before any is read.
+        JobLimits.startDeadline()
+        try JobLimits.admit(files: canonical.count)
         let started = Self.now()
         // The shards this run touches, mapped and indexed; no payload is decoded yet.
         var shards: [Int: Shard] = [:]
@@ -179,7 +183,7 @@ public enum CorpusScanner {
         }
         let snapshot = shards
         let outcomes = try await mapConcurrently(canonical, limit: width) { path in
-            await outcome(
+            try await outcome(
                 for: path,
                 shard: snapshot[FactsStore.shardIndex(of: path)],
                 seed: seed,
@@ -224,7 +228,7 @@ public enum CorpusScanner {
         keepingBytes: Bool,
         codec: PayloadCodec<Facts>,
         extract: @escaping @Sendable (String, [UInt8]) -> Facts
-    ) async -> Outcome<Facts> {
+    ) async throws(JobLimits.Exceeded) -> Outcome<Facts> {
         let key = StatKey.of(path)
         let entry = shard?.entries[path]
         if !keepingBytes, let shard, let entry, let key, entry.stat == key,
@@ -248,6 +252,7 @@ public enum CorpusScanner {
                 update: nil
             )
         }
+        try JobLimits.charge(bytes: bytes.count)
         let hash = XXH64.hash(bytes, seed: seed)
         let fingerprint = fingerprint(hash, size: bytes.count)
         if let shard, let entry, entry.contentHash == hash, let facts = codec.decode(shard.payload(of: entry)) {

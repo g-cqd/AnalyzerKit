@@ -8,7 +8,7 @@ import Testing
         #expect(ExitStatus.noMatch.rawValue == 1)
         #expect(ExitStatus.noMatch == .findings)
         // Not a case of its own: the sysexits list every consumer reads is unchanged.
-        #expect(ExitStatus.allCases.map(\.rawValue) == [0, 1, 64, 70, 74, 78])
+        #expect(ExitStatus.allCases.map(\.rawValue) == [0, 1, 64, 70, 74, 75, 78])
     }
 
     @Test func `a search that matched succeeds and one that matched nothing does not`() {
