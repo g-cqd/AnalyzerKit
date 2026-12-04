@@ -1,5 +1,10 @@
-internal import Foundation
 internal import SourceCorpus
+
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 
 #if canImport(Darwin)
     internal import Darwin
@@ -121,7 +126,7 @@ public enum ToolchainResolution {
             systemProbe
     ) async -> Outcome {
         let environment = environment ?? ProcessInfo.processInfo.environment
-        let home = home ?? NSHomeDirectory()
+        let home = home ?? FileManager.default.homeDirectoryForCurrentUser.path
         var diagnostics: [String] = []
         var attempted: Set<String> = []
         func attempt(_ path: String, source: String) -> String? {
@@ -135,7 +140,7 @@ public enum ToolchainResolution {
             return assessment.path
         }
         func developer(_ path: String, source: String) -> String? {
-            let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            let path = path.trimmedWhitespace
             guard path.hasPrefix("/"), !path.utf8.contains(0) else {
                 diagnostics.append("libIndexStore: rejected \(source): not an absolute developer directory")
                 return nil
@@ -173,7 +178,7 @@ public enum ToolchainResolution {
             safeEnvironment["DEVELOPER_DIR"] = override
         }
         if let swift = await command("/usr/bin/xcrun", ["--find", "swift"], safeEnvironment)?
-            .trimmingCharacters(in: .whitespacesAndNewlines), swift.hasPrefix("/"), !swift.utf8.contains(0)
+            .trimmedWhitespace, swift.hasPrefix("/"), !swift.utf8.contains(0)
         {
             let library = URL(fileURLWithPath: swift).deletingLastPathComponent().deletingLastPathComponent()
                 .appendingPathComponent("lib/libIndexStore.dylib").path
@@ -240,9 +245,17 @@ public enum ToolchainResolution {
             result.succeeded,
             !result.outputTruncated
         else { return nil }
-        let raw = result.standardOutputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = result.standardOutputText.trimmedWhitespace
         guard !raw.isEmpty else { return nil }
         let assessment = BinaryTrustChecker.assess(raw)
         return assessment.isTrusted ? assessment.path : nil
+    }
+}
+
+extension StringProtocol {
+    /// Without leading and trailing whitespace and newlines (Foundation's `trimmingCharacters(in:)` is not in
+    /// FoundationEssentials, which this file imports so that Linux builds link no ICU).
+    fileprivate var trimmedWhitespace: String {
+        String(drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace).reversed())
     }
 }

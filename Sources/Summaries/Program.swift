@@ -1,8 +1,13 @@
-import Foundation
 import Primitives
 public import ProjectModel
 import SwiftParser
 import SwiftSyntax
+
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
 
 /// A Boolean requirement of a protocol, documented as true exactly when the caller runs on the conforming value's own
 /// executor (swift-nio's `EventLoop.inEventLoop`). Declared in the project's configuration, with the documentation that
@@ -382,7 +387,9 @@ enum TypeName {
     /// `NSLock?` → `NSLock`, `Mutex<State>` → `Mutex`, `[Int]` → `Array`, `[K: V]` → `Dictionary`,
     /// `Swift.Array<T>` → `Array`; nil for a function type, a tuple, `some`/`any` existentials and the like.
     static func normalize(_ spelled: String) -> String? {
-        var text = spelled.trimmingCharacters(in: .whitespaces)
+        // Horizontal whitespace off both ends, as Foundation's `.whitespaces` trims it, without Foundation.
+        let horizontal: (Character) -> Bool = { $0.isWhitespace && !$0.isNewline }
+        var text = String(spelled.drop(while: horizontal).reversed().drop(while: horizontal).reversed())
         while text.hasSuffix("?") || text.hasSuffix("!") { text.removeLast() }
         if text.hasPrefix("(") || text.contains("->") || text.hasPrefix("some ") || text.hasPrefix("any ") {
             return nil
@@ -471,7 +478,7 @@ private final class DeclarationCollector: SyntaxVisitor {
     override func visitPost(_ node: EnumDeclSyntax) { stack.removeLast() }
     override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
         // An extension adds members to the type it names, which is at file scope: qualified as written.
-        let name = node.extendedType.trimmedDescription.replacingOccurrences(of: " ", with: "")
+        let name = node.extendedType.trimmedDescription.replacing(" ", with: "")
         stack.append(TypeName.normalize(name) ?? name)
         let inherited =
             node.inheritanceClause?.inheritedTypes.compactMap {

@@ -3,8 +3,13 @@ internal import AemiFileSystem
 internal import AemiIO
 internal import AemiKernel
 internal import AemiRuntime
-internal import Foundation
 internal import Synchronization
+
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 
 /// A bounded copy of a tree with its content identity: every regular file's SHA-256 in a manifest, links and special
 /// files refused, never followed (ADR-0030).

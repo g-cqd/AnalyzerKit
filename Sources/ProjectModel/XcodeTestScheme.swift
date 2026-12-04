@@ -1,6 +1,8 @@
-internal import Foundation
-
-/// A `PBXNativeTarget` of an Xcode project, as a scheme refers to it.
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 public struct XcodeNativeTarget: Sendable, Hashable {
     /// The target's object identifier in `project.pbxproj` (a scheme's `BlueprintIdentifier`).
     public let id: String

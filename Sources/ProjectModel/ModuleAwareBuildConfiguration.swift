@@ -1,7 +1,12 @@
 internal import AemiJSON
-internal import Foundation
 public import SwiftIfConfig
 public import SwiftSyntax
+
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 
 /// A build configuration that also answers `canImport`, from a list of the modules a target can import (ADR-0030).
 ///

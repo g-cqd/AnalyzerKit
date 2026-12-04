@@ -1,7 +1,13 @@
-import Foundation
+internal import Dispatch
 import Primitives
 import SwiftSyntax
 import Synchronization
+
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
 
 /// A lock or a serial queue, named by the access path that reaches it from the function: `self.lock`,
 /// `self._storage.lock`, `local:queue`.

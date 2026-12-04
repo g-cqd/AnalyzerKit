@@ -1,7 +1,10 @@
 internal import AemiJSON
-internal import Foundation
 
-/// A shared or user scheme of an Xcode project or workspace: the test targets its test action runs, directly or through
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 /// its test plans (ADR-0030).
 public struct XcodeScheme: Sendable, Hashable, Comparable {
     public let name: String
@@ -121,7 +124,7 @@ public enum XcodeSchemeReader {
     static func elements(_ name: String, in text: Substring) -> [Substring] {
         var found: [Substring] = []
         var cursor = text.startIndex
-        while let open = text.range(of: "<" + name, range: cursor..<text.endIndex) {
+        while let open = text[cursor..<text.endIndex].firstRange(of: "<" + name) {
             // The name must end there: `<TestAction` is not `<TestActionFoo`.
             guard open.upperBound < text.endIndex,
                 let following = text[open.upperBound...].first,
@@ -131,13 +134,13 @@ public enum XcodeSchemeReader {
                 cursor = open.upperBound
                 continue
             }
-            guard let tagEnd = text.range(of: ">", range: open.upperBound..<text.endIndex) else { break }
+            guard let tagEnd = text[open.upperBound..<text.endIndex].firstRange(of: ">") else { break }
             if text[text.index(before: tagEnd.lowerBound)] == "/" {
                 found.append(text[open.lowerBound..<tagEnd.upperBound])
                 cursor = tagEnd.upperBound
                 continue
             }
-            guard let close = text.range(of: "</" + name + ">", range: tagEnd.upperBound..<text.endIndex) else { break }
+            guard let close = text[tagEnd.upperBound..<text.endIndex].firstRange(of: "</" + name + ">") else { break }
             found.append(text[open.lowerBound..<close.upperBound])
             cursor = close.upperBound
         }
@@ -157,7 +160,7 @@ public enum XcodeSchemeReader {
         guard let tagEnd = element.firstIndex(of: ">") else { return nil }
         let tag = element[element.startIndex..<tagEnd]
         var cursor = tag.startIndex
-        while let match = tag.range(of: name, range: cursor..<tag.endIndex) {
+        while let match = tag[cursor..<tag.endIndex].firstRange(of: name) {
             cursor = match.upperBound
             // A whole attribute name, preceded by whitespace.
             guard match.lowerBound > tag.startIndex, tag[tag.index(before: match.lowerBound)].isWhitespace else {
@@ -170,11 +173,11 @@ public enum XcodeSchemeReader {
             rest = rest.dropFirst()
             guard let end = rest.firstIndex(of: "\"") else { return nil }
             return String(rest[..<end])
-                .replacingOccurrences(of: "&quot;", with: "\"")
-                .replacingOccurrences(of: "&apos;", with: "'")
-                .replacingOccurrences(of: "&lt;", with: "<")
-                .replacingOccurrences(of: "&gt;", with: ">")
-                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacing("&quot;", with: "\"")
+                .replacing("&apos;", with: "'")
+                .replacing("&lt;", with: "<")
+                .replacing("&gt;", with: ">")
+                .replacing("&amp;", with: "&")
         }
         return nil
     }

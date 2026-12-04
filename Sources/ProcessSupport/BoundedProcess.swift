@@ -1,7 +1,12 @@
 internal import AemiProcess
-internal import Foundation
 internal import Subprocess
 internal import Synchronization
+
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 
 #if canImport(System)
     internal import System

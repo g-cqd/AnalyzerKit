@@ -1,5 +1,8 @@
-public import Foundation
-
+#if canImport(FoundationEssentials)
+    public import FoundationEssentials
+#else
+    public import Foundation
+#endif
 #if canImport(Darwin)
     internal import Darwin
 #elseif canImport(Glibc)
@@ -45,10 +48,8 @@ public enum EmbeddingBundleLocator {
     }
 
     private static func holdsModel(_ directory: URL) -> Bool {
-        guard
-            let contents = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        else { return false }
-        return contents.contains { $0.pathExtension == "mlpackage" || $0.pathExtension == "mlmodelc" }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return false }
+        return names.contains { $0.hasSuffix(".mlpackage") || $0.hasSuffix(".mlmodelc") }
     }
 
     /// Refuses group- or world-writable model directories or directories owned by another non-root user.

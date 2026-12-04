@@ -1,6 +1,8 @@
-internal import Foundation
-
-/// The projects an `.xcworkspace` lists in its `contents.xcworkspacedata`, never running Xcode: the members a
+#if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+#else
+    internal import Foundation
+#endif
 /// workspace scheme can reference, which a directory scan cannot tell apart from unrelated projects beside it.
 public enum XcodeWorkspace {
     /// The `.xcodeproj` directories `workspace` lists, absolute and canonical (`.` and `..` resolved), in document
@@ -14,7 +16,7 @@ public enum XcodeWorkspace {
         guard let data = FileManager.default.contents(atPath: workspace + "/contents.xcworkspacedata") else {
             return nil
         }
-        let directory = (workspace as NSString).deletingLastPathComponent
+        let directory = URL(fileURLWithPath: workspace).deletingLastPathComponent().path
         return projects(xml: String(decoding: data, as: UTF8.self), directory: directory)
     }
 
