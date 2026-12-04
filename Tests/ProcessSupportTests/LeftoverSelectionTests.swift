@@ -1,7 +1,7 @@
 import AemiProcess
 import Testing
 
-@testable import IndexStoreSupport
+@testable import ProcessSupport
 
 /// Which processes a cleanup ends, decided from a process list (ADR-0030).
 @Suite struct LeftoverSelectionTests {

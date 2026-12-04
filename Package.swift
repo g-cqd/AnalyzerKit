@@ -19,6 +19,7 @@ let package = Package(
         .library(name: "AnalyzerConfiguration", targets: ["AnalyzerConfiguration"]),
         .library(name: "Suppression", targets: ["Suppression"]),
         .library(name: "IndexStoreSupport", targets: ["IndexStoreSupport"]),
+        .library(name: "ProcessSupport", targets: ["ProcessSupport"]),
         .library(name: "ProjectModel", targets: ["ProjectModel"]),
         .library(name: "SourceCorpus", targets: ["SourceCorpus"]),
         .library(name: "CorpusScan", targets: ["CorpusScan"]),
@@ -98,13 +99,30 @@ let package = Package(
         .target(
             name: "IndexStoreSupport",
             dependencies: [
-                "SourceCorpus", "ProjectModel", "ReportSupport", .product(name: "AemiKernel", package: "Aemi"),
+                "SourceCorpus", "ProjectModel", "ReportSupport", "ProcessSupport",
+                .product(name: "AemiKernel", package: "Aemi"),
                 .product(name: "AemiProcess", package: "Aemi"),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
                 .product(name: "IndexStoreDB", package: "indexstore-db", condition: .when(platforms: [.macOS])),
                 .product(name: "Subprocess", package: "swift-subprocess"),
                 .product(name: "SystemPackage", package: "swift-system", condition: .when(platforms: [.linux])),
             ],
+            swiftSettings: strictSwiftSettings
+        ),
+        // A subprocess with a deadline, an output cap and a scrubbed environment (``BoundedProcess``), without the
+        // index store: what a tool that only runs processes links.
+        .target(
+            name: "ProcessSupport",
+            dependencies: [
+                .product(name: "AemiProcess", package: "Aemi"),
+                .product(name: "Subprocess", package: "swift-subprocess"),
+                .product(name: "SystemPackage", package: "swift-system", condition: .when(platforms: [.linux])),
+            ],
+            swiftSettings: strictSwiftSettings
+        ),
+        .testTarget(
+            name: "ProcessSupportTests",
+            dependencies: ["ProcessSupport", .product(name: "AemiProcess", package: "Aemi")],
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(

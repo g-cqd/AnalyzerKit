@@ -1,5 +1,5 @@
 import Foundation
-import IndexStoreSupport
+import ProcessSupport
 import Testing
 
 /// The executor every index-store build and toolchain probe goes through (ADR-0004): a deadline, a cap on what it keeps,

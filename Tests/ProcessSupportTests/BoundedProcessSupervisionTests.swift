@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import IndexStoreSupport
+@testable import ProcessSupport
 
 #if canImport(Darwin)
     import Darwin
