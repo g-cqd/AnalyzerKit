@@ -1,7 +1,8 @@
+internal import AemiText
+import SwiftSyntax
+
 //  Lifted from SwiftStaticAnalysis (MIT) — Utilities/ScopeTracker.swift and
 //  the syntax-position bridge from Parsing/SwiftFileParser.swift.
-
-import SwiftSyntax
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

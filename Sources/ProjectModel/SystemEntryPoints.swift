@@ -1,3 +1,5 @@
+internal import AemiText
+
 /// A type the system instantiates by name, read from a project file rather
 /// than from Swift: an extension's principal class, a scene delegate, an
 /// Interface Builder custom class. No Swift source ever references it.
@@ -66,13 +68,15 @@ public enum SystemEntryPoints {
         var found: [SystemEntryPoint] = []
         var rest = Substring(contents)
         while let key = value(after: "<key>", upTo: "</key>", in: &rest) {
-            guard classNameKeys.contains(key.trimmed) else { continue }
+            guard classNameKeys.contains(key.trimmedWhitespaceAndNewlines) else { continue }
             var lookahead = rest.drop { $0.isWhitespace }
             guard lookahead.hasPrefix("<string>"),
                 let name = value(after: "<string>", upTo: "</string>", in: &lookahead),
                 let typeName = typeName(from: name)
             else { continue }
-            found.append(SystemEntryPoint(typeName: typeName, origin: .infoPlist, key: key.trimmed))
+            found.append(
+                SystemEntryPoint(typeName: typeName, origin: .infoPlist, key: key.trimmedWhitespaceAndNewlines)
+            )
         }
         return found
     }
@@ -96,7 +100,7 @@ public enum SystemEntryPoints {
         while let setting = value(after: "INFOPLIST_KEY_", upTo: ";", in: &rest) {
             let parts = setting.split(separator: "=", maxSplits: 1)
             guard parts.count == 2 else { continue }
-            let key = parts[0].trimmed
+            let key = parts[0].trimmedWhitespaceAndNewlines
             guard classNameKeys.contains(key), let typeName = typeName(from: parts[1]) else { continue }
             found.append(SystemEntryPoint(typeName: typeName, origin: .buildSetting, key: key))
         }
@@ -106,7 +110,7 @@ public enum SystemEntryPoints {
     /// `$(PRODUCT_MODULE_NAME).SampleExtensionHandler`, `Module.SampleExtensionHandler` or
     /// `"SampleExtensionHandler"` → `SampleExtensionHandler`; nil when no identifier remains.
     static func typeName(from value: Substring) -> String? {
-        var text = value.trimmed
+        var text = value.trimmedWhitespaceAndNewlines
         if text.hasPrefix("\""), text.hasSuffix("\""), text.count >= 2 {
             text = String(text.dropFirst().dropLast())
         }
@@ -131,11 +135,5 @@ public enum SystemEntryPoints {
         }
         rest = afterOpen[end.upperBound...]
         return afterOpen[..<end.lowerBound]
-    }
-}
-
-extension Substring {
-    fileprivate var trimmed: String {
-        String(drop { $0.isWhitespace }.reversed().drop { $0.isWhitespace }.reversed())
     }
 }

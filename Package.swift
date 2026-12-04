@@ -66,7 +66,10 @@ let package = Package(
         ),
         .target(
             name: "AnalyzerCLI",
-            dependencies: ["ProjectModel", .product(name: "ArgumentParser", package: "swift-argument-parser")],
+            dependencies: [
+                "ProjectModel", .product(name: "AemiText", package: "Aemi"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
             swiftSettings: strictSwiftSettings
         ),
         .testTarget(
@@ -141,6 +144,7 @@ let package = Package(
             dependencies: [
                 "SourceCorpus",
                 .product(name: "AemiFileSystem", package: "Aemi"),
+                .product(name: "AemiText", package: "Aemi"),
                 .product(name: "AemiJSON", package: "AemiJSON"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "SwiftParser", package: "swift-syntax"),
@@ -152,6 +156,7 @@ let package = Package(
             name: "SourceCorpus",
             dependencies: [
                 .product(name: "AemiKernel", package: "Aemi"),
+                .product(name: "AemiText", package: "Aemi"),
                 .product(name: "AemiKernels", package: "Aemi"),
                 .product(name: "AemiIO", package: "Aemi"),
                 .product(name: "AemiFileSystem", package: "Aemi"),
@@ -220,6 +225,7 @@ let package = Package(
             name: "SymbolFacts",
             dependencies: [
                 "CorpusScan", .product(name: "SwiftSyntax", package: "swift-syntax"),
+                .product(name: "AemiText", package: "Aemi"),
                 .product(name: "AemiProtobuf", package: "AemiProtobuf"),
                 .product(name: "AemiProtobufCore", package: "AemiProtobuf"),
             ],

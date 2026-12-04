@@ -1,3 +1,4 @@
+internal import AemiText
 public import ArgumentParser
 
 /// The option groups every analyzer's analysing command uses, in this order (ADR-0019). A tool declares each with
@@ -177,7 +178,7 @@ public struct RuleOptions: ParsableArguments, Sendable {
 
     /// The rule ids named by `--rules`, in order; nil without it.
     public var rules: [String]? {
-        rulesValue.map { $0.split(separator: ",").map { String($0).trimmingSpaces() }.filter { !$0.isEmpty } }
+        rulesValue.map { $0.split(separator: ",").map { $0.trimmedHorizontalWhitespace }.filter { !$0.isEmpty } }
     }
 }
 
@@ -296,13 +297,5 @@ public struct ExperimentalOptions: ParsableArguments, Sendable {
         if Set(chosen).count > 1 {
             throw ValidationError("give one of --experimental-embeddings rank or confidence, not both")
         }
-    }
-}
-
-extension String {
-    /// The string without leading and trailing spaces and tabs.
-    fileprivate func trimmingSpaces() -> String {
-        let blank: (Character) -> Bool = { $0 == " " || $0 == "\t" }
-        return String(drop(while: blank).reversed().drop(while: blank).reversed())
     }
 }

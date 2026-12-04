@@ -1,3 +1,6 @@
+internal import AemiText
+import SwiftSyntax
+
 //  Lifted from SwiftStaticAnalysis (MIT) — Visitors/DeclarationCollector.swift, by way of deadwood (analyzerkit roadmap
 //  0055), which adds macro declarations and each declaration's name position.
 //  Changes during deadwood's lift:
@@ -8,8 +11,6 @@
 //    CaseIterable) can be recognized downstream.
 //  - Extensions record their conformance list (SSA dropped it), which the
 //    witness edges in `DependencyExtractor` rely on.
-
-import SwiftSyntax
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials

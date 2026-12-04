@@ -1,11 +1,12 @@
+internal import AemiText
+import SwiftSyntax
+
 //  Lifted from SwiftStaticAnalysis (MIT) — Visitors/ReferenceCollector.swift, by way of deadwood (analyzerkit roadmap
 //  0055), which adds a member type's name position.
 //  Changes during deadwood's lift:
 //  - `visit(MacroExpansionExprSyntax)` added so `#selector(...)` and
 //    `#keyPath(...)` arguments produce references — a method referenced only
 //    via `#selector` is used code (upstream precision gap).
-
-import SwiftSyntax
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
