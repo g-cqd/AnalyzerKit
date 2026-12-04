@@ -9,10 +9,10 @@ carry the same list as a CycloneDX SBOM (`*.sbom.cdx.json`).
 
 | Package | Version | Revision | Direct | License | Source |
 | --- | --- | --- | --- | --- | --- |
-| `aemi` | — | `c9d567f6784b` | yes | MIT | <https://github.com/g-cqd/Aemi.git> |
-| `aemijson` | — | `9eb6718cca61` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
-| `aemiprotobuf` | — | `f5d1d0147657` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
-| `aemiregex` | — | `9d5a37c68e4e` | no | MIT | <https://github.com/g-cqd/AemiRegex.git> |
+| `aemi` | — | `4cf187084752` | yes | MIT | <https://github.com/g-cqd/Aemi.git> |
+| `aemijson` | — | `cc1de6001ed9` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
+| `aemiprotobuf` | — | `af0e010c28f7` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
+| `aemiregex` | — | `fa3c66932eed` | no | MIT | <https://github.com/g-cqd/AemiRegex.git> |
 | `indexstore-db` | — | `0390867818c2` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/swiftlang/indexstore-db.git> |
 | `swift-argument-parser` | 1.8.2 | `6a52f3251125` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/apple/swift-argument-parser.git> |
 | `swift-asn1` | 1.7.6 | `811e7af3a182` | no | Apache-2.0 | <https://github.com/apple/swift-asn1.git> |
