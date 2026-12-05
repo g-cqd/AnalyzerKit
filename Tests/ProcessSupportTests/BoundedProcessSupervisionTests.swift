@@ -246,10 +246,14 @@ import Testing
     }
 
     @Test func `the toolchain policy keeps what selects a toolchain`() {
-        let source = ["PATH": "/bin", "DEVELOPER_DIR": "/X", "SDKROOT": "/S", "TOOLCHAINS": "t", "SECRET": "s"]
+        let source = [
+            "PATH": "/bin", "DEVELOPER_DIR": "/X", "SDKROOT": "/S", "TOOLCHAINS": "t",
+            "SWIFTLY_HOME_DIR": "/sh", "SWIFTLY_BIN_DIR": "/sb", "SECRET": "s",
+        ]
         #expect(
             BoundedProcess.environment(.toolchain, source: source) == [
                 "PATH": "/bin", "DEVELOPER_DIR": "/X", "SDKROOT": "/S", "TOOLCHAINS": "t",
+                "SWIFTLY_HOME_DIR": "/sh", "SWIFTLY_BIN_DIR": "/sb",
             ]
         )
         #expect(

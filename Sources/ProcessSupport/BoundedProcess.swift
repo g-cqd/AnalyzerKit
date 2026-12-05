@@ -171,7 +171,8 @@ public enum BoundedProcess {
     public enum EnvironmentPolicy: Sendable, Hashable {
         /// ``allowedEnvironmentKeys`` only.
         case scrubbed
-        /// Those, and what selects a toolchain and an SDK: `DEVELOPER_DIR`, `TOOLCHAINS`, `SDKROOT`.
+        /// Those, and what selects a toolchain and an SDK: `DEVELOPER_DIR`, `TOOLCHAINS`, `SDKROOT`,
+        /// plus `SWIFTLY_HOME_DIR` and `SWIFTLY_BIN_DIR` so swiftly-managed toolchains resolve in CI.
         case toolchain
         /// ``allowedEnvironmentKeys`` and these.
         case scrubbedAdding(Set<String>)
@@ -180,7 +181,10 @@ public enum BoundedProcess {
         public var keys: Set<String> {
             switch self {
             case .scrubbed: allowedEnvironmentKeys
-            case .toolchain: allowedEnvironmentKeys.union(["DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT"])
+            case .toolchain:
+                allowedEnvironmentKeys.union([
+                    "DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "SWIFTLY_HOME_DIR", "SWIFTLY_BIN_DIR",
+                ])
             case .scrubbedAdding(let extra): allowedEnvironmentKeys.union(extra)
             }
         }
