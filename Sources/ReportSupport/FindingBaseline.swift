@@ -1,5 +1,6 @@
 internal import AemiJSON
 internal import ProjectModel
+public import SourceCorpus
 
 #if canImport(FoundationEssentials)
     public import FoundationEssentials
@@ -60,5 +61,33 @@ public struct FindingBaseline<Finding: Fingerprinted>: Sendable, Equatable {
         encoder.prettyPrinted = true
         encoder.options.keyOrder = .sorted
         return try encoder.encode(BaselineFile(tool: tool, fingerprints: fingerprints, versioned: true))
+    }
+}
+
+extension FindingBaseline {
+    /// Loads a versioned baseline file from `path`, mapping read/decode errors directly into `E`.
+    public static func load<E: AnalyzerFileError>(
+        path: String,
+        as _: E.Type = E.self
+    ) throws(E) -> Self {
+        let data = try BoundedFileReader.readConfiguration(path: path, as: E.self)
+        do {
+            return try Self(decoding: data)
+        } catch {
+            throw E.configurationInvalid(path: path, detail: error.description)
+        }
+    }
+
+    /// Writes this baseline atomically to `path`, mapping write errors directly into `E`.
+    public func write<E: AnalyzerFileError>(
+        path: String,
+        tool: String,
+        as _: E.Type = E.self
+    ) throws(E) {
+        do {
+            try encoded(tool: tool).write(to: URL(fileURLWithPath: path), options: .atomic)
+        } catch {
+            throw E.fileWriteFailed(path: path, detail: String(describing: error))
+        }
     }
 }

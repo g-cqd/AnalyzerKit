@@ -50,3 +50,31 @@ extension BoundedFileReader {
         return data
     }
 }
+
+/// Error protocol implemented by analyzer tool error enums so bounded file reads and baseline persistence map failures
+/// directly into the tool's typed error without per-tool wrapper files.
+public protocol AnalyzerFileError: Error {
+    static func fileReadFailed(path: String, detail: String) -> Self
+    static func configurationInvalid(path: String, detail: String) -> Self
+    static func fileWriteFailed(path: String, detail: String) -> Self
+}
+
+extension BoundedFileReader {
+    /// Reads a configuration-class file and maps ``ConfigurationFailure`` directly into `E`.
+    public static func readConfiguration<E: AnalyzerFileError>(
+        path: String,
+        cap: Int = configByteCap,
+        as _: E.Type = E.self
+    ) throws(E) -> Data {
+        do {
+            return try readConfiguration(path: path, cap: cap)
+        } catch {
+            switch error {
+            case .unreadable(let detail):
+                throw E.fileReadFailed(path: path, detail: detail)
+            case .tooLarge:
+                throw E.configurationInvalid(path: path, detail: error.invalidDetail ?? "exceeds \(cap) byte cap")
+            }
+        }
+    }
+}
