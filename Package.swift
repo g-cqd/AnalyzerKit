@@ -68,7 +68,8 @@ let package = Package(
         .target(
             name: "AnalyzerCLI",
             dependencies: [
-                "ProjectModel", .product(name: "AemiText", package: "Aemi"), .product(name: "AemiIO", package: "Aemi"),
+                "ProjectModel", "SourceCorpus", "ReportSupport", "AnalyzerConfiguration",
+                .product(name: "AemiText", package: "Aemi"), .product(name: "AemiIO", package: "Aemi"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             swiftSettings: strictSwiftSettings
@@ -184,6 +185,7 @@ let package = Package(
             dependencies: [
                 "SourceCorpus",
                 "ProjectModel",
+                "AnalyzerConfiguration",
                 .product(name: "AemiJSON", package: "AemiJSON"),
             ],
             swiftSettings: strictSwiftSettings
