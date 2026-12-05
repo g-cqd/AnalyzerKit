@@ -10,8 +10,8 @@ carry the same list as a CycloneDX SBOM (`*.sbom.cdx.json`).
 | Package | Version | Revision | Direct | License | Source |
 | --- | --- | --- | --- | --- | --- |
 | `aemi` | — | `6fedd6afa051` | yes | MIT | <https://github.com/g-cqd/Aemi.git> |
-| `aemijson` | — | `c8d5988a5964` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
-| `aemiprotobuf` | — | `5939965138e8` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
+| `aemijson` | — | `5acfd04534fc` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
+| `aemiprotobuf` | — | `ac3d44fb2f84` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
 | `aemiregex` | — | `bfe329aea0d7` | no | MIT | <https://github.com/g-cqd/AemiRegex.git> |
 | `indexstore-db` | — | `0390867818c2` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/swiftlang/indexstore-db.git> |
 | `swift-argument-parser` | 1.8.2 | `6a52f3251125` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/apple/swift-argument-parser.git> |
