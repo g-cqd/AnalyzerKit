@@ -225,7 +225,9 @@ import Testing
         _ = lseek(descriptor, 0, SEEK_SET)
         // Check the descriptor directly in the shell rather than listing `/dev/fd`: `ls /dev/fd` opens
         // its own directory descriptors at fd 3/4, colliding with a low-numbered parent descriptor.
-        let probe = "cat <&\(descriptor) 2>/dev/null && echo LEAKED || echo CLOSED"
+        // Note: dash (Linux /bin/sh) treats a bad-fd redirection error on a utility as fatal for the
+        // shell line, skipping `|| echo CLOSED`, so test with `exec` in a subshell instead.
+        let probe = "if (exec <&\(descriptor)) 2>/dev/null; then echo LEAKED; else echo CLOSED; fi"
         let result = try await BoundedProcess.run("/bin/sh", ["-c", probe], environment: environment)
         #expect(result.standardOutputText.trimmingCharacters(in: .whitespacesAndNewlines) == "CLOSED")
     }
