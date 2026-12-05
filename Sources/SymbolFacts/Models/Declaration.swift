@@ -288,3 +288,32 @@ extension Declaration {
         swiftUIInfo?.isPreview ?? false
     }
 }
+
+extension FunctionSignature {
+    /// External labels of the selector, `nil` for `_`.
+    public var labels: [String?] { parameters.map(\.label) }
+
+    /// Selector spelling, e.g. `(id:_:)`.
+    public var selector: String {
+        "(" + parameters.map(\.selectorLabel).joined() + ")"
+    }
+
+    /// Human-readable signature, e.g. `(id: Int, _ name: String) async throws -> Data`.
+    public var display: String {
+        var text =
+            "("
+            + parameters.map { parameter in
+                let head: String
+                switch parameter.label {
+                case nil: head = "_ " + parameter.name
+                case parameter.name?: head = parameter.name
+                case let label?: head = label + " " + parameter.name
+                }
+                return head + ": " + parameter.type
+            }.joined(separator: ", ") + ")"
+        if isAsync { text += " async" }
+        if isThrowing { text += " throws" }
+        if let returnType, returnType != "Void", returnType != "()" { text += " -> " + returnType }
+        return text
+    }
+}
