@@ -174,6 +174,21 @@ extension ControlFlowGraph {
         )
     }
 
+    @Test func `a while true loop or a repeat while true leaves only by break, return or throw`() throws {
+        for loop in ["while true {", "while (true) {", "repeat {"] {
+            let close = loop == "repeat {" ? "} while true" : "}"
+            let g = graph("func f() throws {\n \(loop)\n  if d() { return }\n  if e() { throw E() }\n \(close)\n}")
+            #expect(g.reaches(.returned) && g.reaches(.threw))
+            #expect(!g.reaches(.fellOff), "\(loop)")
+            let broken = graph("func f() {\n \(loop)\n  if d() { break }\n \(close)\n done()\n}")
+            #expect(broken.lines(to: .fellOff).contains(5), "\(loop)")
+        }
+        // Anything but the literal keeps its false edge.
+        for condition in ["true && c", "!false", "let x = y", "c, true"] {
+            #expect(graph("func f() {\n while \(condition) { work() }\n}").reaches(.fellOff), "\(condition)")
+        }
+    }
+
     @Test func `break in a switch leaves the switch and not the loop around it`() throws {
         let g = graph(
             "func f() {\n for x in xs {\n  switch x {\n  case 1:\n   break\n  default:\n   other()\n  }\n  after()\n }\n}"

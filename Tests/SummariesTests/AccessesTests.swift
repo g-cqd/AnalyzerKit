@@ -453,4 +453,59 @@ import Testing
         #expect(writes[1].inExitingBranch == false)
     }
 
+    @Test func `a member named like a getter of the enclosing type is the value's member, not a call of the getter`() {
+        let source = """
+            import Synchronization
+            final class Registry: Sendable {
+                private struct Entry { var mailbox: [Int] = [] }
+                private let entries = Mutex<[Int: Entry]>([:])
+                func take(_ id: Int) -> [Int] {
+                    entries.withLock { current in
+                        guard var entry = current[id], !entry.mailbox.isEmpty else { return [] }
+                        current[id] = entry
+                        return []
+                    }
+                }
+                var isEmpty: Bool { entries.withLock(\\.isEmpty) }
+            }
+            """
+        let result = accesses(source, "Registry", "take", ["_"])
+        let held: [Bool] = result?.accesses.map { !$0.held.isEmpty } ?? []
+        #expect(held == [true, true])
+        #expect(staleWrites(result, "entries").isEmpty)
+    }
+
+    @Test func `naming a value's member does not run the enclosing type's getter of that name`() {
+        let source = """
+            final class Queue {
+                private var pending: [Int] = []
+                var isEmpty: Bool { get async { await Task.yield(); return pending.isEmpty } }
+                func drain(_ local: [Int]) -> Int { local.isEmpty ? 0 : local.count }
+                func wait() async -> Bool { await isEmpty }
+            }
+            """
+        let program = Program(sources: [("F.swift", source)])
+        let summaries = Summaries(program)
+        let summary = { (name: String) in program.functions.keys.first { $0.name == name }.flatMap { summaries[$0] } }
+        #expect(summary("drain")?.suspends == false)
+        #expect(summary("wait")?.suspends == true)
+    }
+
+    @Test func `a lock given a key path is held for the call and released after, as with a closure`() {
+        let source = """
+            import Synchronization
+            final class Counter: Sendable {
+                private let state = Mutex<[Int]>([])
+                var count: Int { state.withLock(\\.count) }
+                var first: Int? { state.withLock { $0.first } }
+            }
+            """
+        let program = Program(sources: [("F.swift", source)])
+        let summaries = Summaries(program)
+        for name in ["count", "first"] {
+            let summary = program.functions.keys.first { $0.name == name }.flatMap { summaries[$0] }
+            #expect(summary?.releases.isEmpty == true, "\(name)")
+            #expect(summary?.acquires.isEmpty == true, "\(name)")
+        }
+    }
 }

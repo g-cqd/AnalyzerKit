@@ -609,6 +609,11 @@ struct BodyWalker {
             if let base = expression.as(MemberAccessExprSyntax.self)?.base { held = evaluate(base, held: held) }
             return applyFunction(key, receiver: receiver, call: nil, held: held)
         }
+        // `x.name` evaluates `x`: `name` is a member of `x`'s value, not a reference to anything here (an
+        // `entry.items.isEmpty` read is not a call of the enclosing type's own `isEmpty` getter).
+        if let access = Syntax(node).as(MemberAccessExprSyntax.self) {
+            return access.base.map { evaluate($0, held: held) } ?? held
+        }
         for child in Syntax(node).children(viewMode: .sourceAccurate) {
             held = evaluate(child, held: held)
         }
@@ -756,7 +761,8 @@ struct BodyWalker {
             if exclusion.acquire.contains(symbol) { return held + [region] }
             if exclusion.release.contains(symbol) { return release(region, from: held) }
             if exclusion.scoped.contains(symbol) {
-                var after = held
+                // Held for the call whatever it is given: a closure, or a key path (`state.withLock(\.count)`).
+                var after = held + [region]
                 // A lock that carries its value hands it to the closure: its first parameter is the lock's storage.
                 let storage = exclusion.passesValue ? lockPath : nil
                 for (_, argument) in closures {
@@ -784,7 +790,7 @@ struct BodyWalker {
             guard let receiver, isSerialQueue(receiver) else { break }
             let region = Region(path: receiver, primitive: queue.id)
             if symbol.name == "sync" {
-                var after = held
+                var after = held + [region]
                 for (_, argument) in closures { after = walkArgument(argument, held: held + [region]) }
                 return release(region, from: after)
             }

@@ -338,7 +338,25 @@ struct ControlFlowBuilder {
         let end = block(body.statements, after: [Open(node: header, kind: .whenTrue)])
         connect(end, to: header, as: .back)
         let frame = frames.removeLast()
-        return [Open(node: header, kind: .whenFalse)] + frame.breaks
+        return (Self.isLiteralTrue(head) ? [] : [Open(node: header, kind: .whenFalse)]) + frame.breaks
+    }
+
+    /// `while true` and `repeat { } while true` leave only by `break`, `return` or `throw`: their condition has no
+    /// false edge, or a path out of the loop by it would be one no run takes.
+    static func isLiteralTrue(_ syntax: some SyntaxProtocol) -> Bool {
+        var expression: ExprSyntax?
+        if let conditions = syntax.as(ConditionElementListSyntax.self) {
+            guard conditions.count == 1, case .expression(let only) = conditions.first?.condition else { return false }
+            expression = only
+        } else {
+            expression = syntax.as(ExprSyntax.self)
+        }
+        while let tuple = expression?.as(TupleExprSyntax.self), tuple.elements.count == 1,
+            tuple.elements.first?.label == nil
+        {
+            expression = tuple.elements.first?.expression
+        }
+        return expression?.as(BooleanLiteralExprSyntax.self)?.literal.tokenKind == .keyword(.true)
     }
 
     private mutating func lowerRepeat(_ node: RepeatStmtSyntax, after opens: [Open]) -> [Open] {
@@ -353,7 +371,7 @@ struct ControlFlowBuilder {
         if Self.canThrow(node.condition) { addThrowEdge(from: condition) }
         connect([Open(node: condition, kind: .whenTrue)], to: top, as: .back)
         let frame = frames.removeLast()
-        return [Open(node: condition, kind: .whenFalse)] + frame.breaks
+        return (Self.isLiteralTrue(node.condition) ? [] : [Open(node: condition, kind: .whenFalse)]) + frame.breaks
     }
 
     private mutating func lowerSwitch(_ node: SwitchExprSyntax, after opens: [Open]) -> [Open] {

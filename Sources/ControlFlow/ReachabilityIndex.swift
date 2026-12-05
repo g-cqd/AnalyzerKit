@@ -2,12 +2,12 @@ internal import AemiKernel
 
 /// Scalable reachability index over a directed graph fusing:
 /// 1. Tarjan SCC condensation (`AemiKernel.StronglyConnectedComponents`),
-/// 2. **O'Reach 64-hub positive reachability bitmasks** (Hanauer, Henzinger, Schulz, ALENEX 2021): top-64 highest-degree
+/// 2. **O'Reach 64-hub positive reachability bitmasks** (Hanauer, Schulz & Trummer, SEA 2020): top-64 highest-degree
 ///    SCCs propagate `hubReachOut[u]` / `hubReachIn[v]` in $O(V + E)$; if `(hubReachOut[u] & hubReachIn[v]) != 0`,
 ///    reachability is proved `true` in $O(1)$ without touching the DFS fallback!
 /// 3. **TOPO-BFL**: longest-path topological level pruning (`topoLevel[u] >= topoLevel[v]` → `false` in 1 compare) plus
-///    **bidirectional 128-bit Bloom Filter Labeling** (`outBloom[u]` and `inBloom[v]`, Su et al. ACM TODS 2017 /
-///    TOPO-BFL 2022),
+///    **bidirectional 128-bit Bloom Filter Labeling** (`outBloom[u]` and `inBloom[v]`, Su, Zhu, Wei & Yu, IEEE TKDE
+///    2017),
 /// 4. **GRAIL** randomized post-order intervals (Yildirim, Chaoji, Zaki, VLDB 2010) for complementary structural
 ///    pruning on deep/dense DAGs where Bloom filters saturate.
 ///
