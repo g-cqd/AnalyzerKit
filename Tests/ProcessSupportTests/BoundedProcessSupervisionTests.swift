@@ -218,15 +218,16 @@ import Testing
         let descriptor = unsafe open(path, O_CREAT | O_RDWR, 0o600)
         try #require(descriptor > 2)
         defer { close(descriptor) }
-        #if os(Linux)
-            let listing = "ls /proc/self/fd"
-        #else
-            let listing = "ls /dev/fd"
-        #endif
-        let result = try await BoundedProcess.run("/bin/sh", ["-c", listing], environment: environment)
-        let open = Set(result.standardOutputText.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) })
-        #expect(!open.contains(descriptor))
-        #expect(open.isSuperset(of: [0, 1, 2]))
+        let sentinel = Array("inherited-fd-sentinel".utf8)
+        _ = sentinel.withUnsafeBytes { buffer in
+            unsafe write(descriptor, buffer.baseAddress, buffer.count)
+        }
+        _ = lseek(descriptor, 0, SEEK_SET)
+        // Check the descriptor directly in the shell rather than listing `/dev/fd`: `ls /dev/fd` opens
+        // its own directory descriptors at fd 3/4, colliding with a low-numbered parent descriptor.
+        let probe = "cat <&\(descriptor) 2>/dev/null && echo LEAKED || echo CLOSED"
+        let result = try await BoundedProcess.run("/bin/sh", ["-c", probe], environment: environment)
+        #expect(result.standardOutputText.trimmingCharacters(in: .whitespacesAndNewlines) == "CLOSED")
     }
 
     @Test func `every piece of output reaches the observer`() async throws {
