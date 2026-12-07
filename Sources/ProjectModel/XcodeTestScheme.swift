@@ -59,20 +59,51 @@ public enum XcodeSchemeWriter {
     /// The `.xcscheme` XML building for testing and testing `targets`.
     /// - Parameter containerDirectory: the directory holding the project or workspace the scheme belongs to; each
     ///   target's project is referenced relative to it (`container:App.xcodeproj`), or by absolute path outside it.
-    public static func testScheme(_ targets: [XcodeNativeTarget], containerDirectory: String) -> String {
-        func reference(_ target: XcodeNativeTarget, indent: String) -> String {
-            let container = containerReference(target.project, from: containerDirectory)
-            return """
-                \(indent)<BuildableReference
-                \(indent)   BuildableIdentifier = "primary"
-                \(indent)   BlueprintIdentifier = "\(escaped(target.id))"
-                \(indent)   BuildableName = "\(escaped(target.productName)).xctest"
-                \(indent)   BlueprintName = "\(escaped(target.name))"
-                \(indent)   ReferencedContainer = "\(escaped(container))">
-                \(indent)</BuildableReference>
-                """
+    /// - Parameter packageTests: test targets of local packages, each named in its package's directory
+    ///   (`container:Modules/TripKit`), as Xcode names them: a scheme of only the native targets leaves the packages'
+    ///   tests out, and a tool reading its coverage would call their code untested.
+    public static func testScheme(
+        _ targets: [XcodeNativeTarget],
+        packageTests: [XcodePackageTestTarget] = [],
+        containerDirectory: String
+    ) -> String {
+        /// What a buildable is called: a native target by its object identifier and product, a package's test target by its
+        /// name in the package's directory, as Xcode writes them.
+        struct Buildable {
+            var identifier: String
+            var buildableName: String
+            var name: String
+            var container: String
         }
-        let entries = targets.map { target in
+        let buildables =
+            targets.map {
+                Buildable(
+                    identifier: $0.id,
+                    buildableName: $0.productName + ".xctest",
+                    name: $0.name,
+                    container: containerReference($0.project, from: containerDirectory)
+                )
+            }
+            + packageTests.map {
+                Buildable(
+                    identifier: $0.name,
+                    buildableName: $0.name,
+                    name: $0.name,
+                    container: containerReference($0.package, from: containerDirectory)
+                )
+            }
+        func reference(_ target: Buildable, indent: String) -> String {
+            """
+            \(indent)<BuildableReference
+            \(indent)   BuildableIdentifier = "primary"
+            \(indent)   BlueprintIdentifier = "\(escaped(target.identifier))"
+            \(indent)   BuildableName = "\(escaped(target.buildableName))"
+            \(indent)   BlueprintName = "\(escaped(target.name))"
+            \(indent)   ReferencedContainer = "\(escaped(target.container))">
+            \(indent)</BuildableReference>
+            """
+        }
+        let entries = buildables.map { target in
             """
                      <BuildActionEntry
                         buildForTesting = "YES"
@@ -84,7 +115,7 @@ public enum XcodeSchemeWriter {
                      </BuildActionEntry>
             """
         }
-        let testables = targets.map { target in
+        let testables = buildables.map { target in
             """
                      <TestableReference
                         skipped = "NO">
