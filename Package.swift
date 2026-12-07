@@ -108,7 +108,11 @@ let package = Package(
                 .product(name: "AemiKernel", package: "Aemi"),
                 .product(name: "AemiProcess", package: "Aemi"),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
-                .product(name: "IndexStoreDB", package: "indexstore-db", condition: .when(platforms: [.macOS])),
+                .product(
+                    name: "IndexStoreDB",
+                    package: "indexstore-db",
+                    condition: .when(platforms: [.macOS, .linux])
+                ),
                 .product(name: "Subprocess", package: "swift-subprocess"),
                 .product(name: "SystemPackage", package: "swift-system", condition: .when(platforms: [.linux])),
             ],
@@ -134,7 +138,11 @@ let package = Package(
             name: "IndexStoreSupportTests",
             dependencies: [
                 "IndexStoreSupport", "ProjectModel", "ReportSupport",
-                .product(name: "IndexStoreDB", package: "indexstore-db", condition: .when(platforms: [.macOS])),
+                .product(
+                    name: "IndexStoreDB",
+                    package: "indexstore-db",
+                    condition: .when(platforms: [.macOS, .linux])
+                ),
                 .product(name: "SwiftIfConfig", package: "swift-syntax"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
                 .product(name: "AemiProcess", package: "Aemi"),

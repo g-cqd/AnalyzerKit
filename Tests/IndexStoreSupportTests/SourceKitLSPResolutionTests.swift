@@ -39,7 +39,7 @@ import Testing
             let library = try t.file(t.usr + "/lib/libIndexStore.dylib", mode: 0o644)
             let server = try t.file(t.usr + "/bin/sourcekit-lsp", mode: 0o755)
             var commands = 0
-            let outcome = await ToolchainResolution.resolve(
+            let outcome = await ToolchainResolution.resolveDarwin(
                 environment: ["DEVELOPER_DIR": t.root + "/Xcode.app"],
                 home: t.root
             ) { _, _, _ in
@@ -55,7 +55,7 @@ import Testing
     @Test func `a toolchain without the server keeps its library and says what is missing`() async throws {
         try await toolchain { t in
             let library = try t.file(t.usr + "/lib/libIndexStore.dylib", mode: 0o644)
-            let outcome = await ToolchainResolution.resolve(
+            let outcome = await ToolchainResolution.resolveDarwin(
                 environment: ["DEVELOPER_DIR": t.root + "/Xcode.app"],
                 home: t.root
             ) { _, _, _ in nil }
@@ -71,7 +71,7 @@ import Testing
             let server = try t.file(t.usr + "/bin/sourcekit-lsp", mode: 0o644)
             for mode in [0o644, 0o775] {
                 try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: server)
-                let outcome = await ToolchainResolution.resolve(
+                let outcome = await ToolchainResolution.resolveDarwin(
                     environment: ["DEVELOPER_DIR": t.root + "/Xcode.app"],
                     home: t.root
                 ) { _, _, _ in nil }
@@ -85,7 +85,7 @@ import Testing
             let library = try t.file("Custom.xctoolchain/usr/lib/libIndexStore.dylib", mode: 0o644)
             let server = try t.file("Custom.xctoolchain/usr/bin/sourcekit-lsp", mode: 0o755)
             var asked: [[String]] = []
-            let outcome = await ToolchainResolution.resolve(environment: [:], home: t.root + "/nowhere") {
+            let outcome = await ToolchainResolution.resolveDarwin(environment: [:], home: t.root + "/nowhere") {
                 executable,
                 arguments,
                 _ in

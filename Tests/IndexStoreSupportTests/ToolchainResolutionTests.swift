@@ -69,7 +69,7 @@ import Testing
         try await fixture { f in
             let expected = try f.developer("Other Xcode.app/Contents/Developer")
             var commands = 0
-            let outcome = await ToolchainResolution.resolve(
+            let outcome = await ToolchainResolution.resolveDarwin(
                 environment: ["DEVELOPER_DIR": f.root + "/Other Xcode.app"],
                 home: f.root
             ) { _, _, _ in
@@ -87,7 +87,7 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: rejected)
             let selected = try f.developer("Selected")
             var calls: [String] = []
-            let outcome = await ToolchainResolution.resolve(
+            let outcome = await ToolchainResolution.resolveDarwin(
                 environment: ["DEVELOPER_DIR": f.root + "/Rejected"],
                 home: f.root
             ) {
@@ -111,7 +111,7 @@ import Testing
             let expected = try f.file("Active/usr/lib/libIndexStore.dylib")
             _ = try f.file("Library/Developer/Toolchains/z.xctoolchain/usr/lib/libIndexStore.dylib")
             var calls: [String] = []
-            let outcome = await ToolchainResolution.resolve(
+            let outcome = await ToolchainResolution.resolveDarwin(
                 environment: [
                     "DEVELOPER_DIR": "/missing", "DYLD_INSERT_LIBRARIES": "evil", "PATH": "/evil", "HOME": f.root,
                 ],
@@ -134,11 +134,12 @@ import Testing
         try await fixture { f in
             let a = try f.file("Library/Developer/Toolchains/a.xctoolchain/usr/lib/libIndexStore.dylib")
             let z = try f.file("Library/Developer/Toolchains/z.xctoolchain/usr/lib/libIndexStore.dylib")
-            let outcome = await ToolchainResolution.resolve(environment: [:], home: f.root) { _, _, _ in nil }
+            let outcome = await ToolchainResolution.resolveDarwin(environment: [:], home: f.root) { _, _, _ in nil }
             #expect(outcome.libraryPath == z)
             try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: z)
             #expect(
-                await ToolchainResolution.resolve(environment: [:], home: f.root) { _, _, _ in nil }.libraryPath == a
+                await ToolchainResolution.resolveDarwin(environment: [:], home: f.root) { _, _, _ in nil }.libraryPath
+                    == a
             )
             // CLT is intentionally last; its machine-specific existence is covered by the candidate-order seam below.
         }
@@ -154,7 +155,11 @@ import Testing
         try await fixture { f in
             let clt = try f.file("CLT/usr/lib/libIndexStore.dylib")
             let resolve = {
-                await ToolchainResolution.resolve(environment: [:], home: f.root, commandLineTools: f.root + "/CLT") {
+                await ToolchainResolution.resolveDarwin(
+                    environment: [:],
+                    home: f.root,
+                    commandLineTools: f.root + "/CLT"
+                ) {
                     _,
                     _,
                     _ in nil
@@ -180,7 +185,7 @@ import Testing
             #expect(!BinaryTrustChecker.isTrusted(at: f.root + "/bad\0path"))
             #expect(!BinaryTrustChecker.isTrusted(at: f.root))
             #expect(await ToolchainResolution.systemProbe("/bin/echo", ["injected"], [:]) == nil)
-            let failed = await ToolchainResolution.resolve(
+            let failed = await ToolchainResolution.resolveDarwin(
                 environment: ["DEVELOPER_DIR": "relative"],
                 home: f.root,
                 commandLineTools: f.root + "/CLT"

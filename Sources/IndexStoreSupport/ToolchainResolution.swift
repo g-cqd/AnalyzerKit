@@ -116,33 +116,34 @@ public enum ToolchainResolution {
         return unsafe access(path, X_OK) == 0
     }
 
-    /// Commands are injected for deterministic tests. `xcode-select` reads the system selection without an override;
-    /// `xcrun` receives an explicit DEVELOPER_DIR, but never DYLD variables or the caller's PATH.
-    public static func resolve(
-        environment: [String: String]? = nil,
-        home: String? = nil,
+    /// The trusted `libIndexStore` of this machine's toolchain, by the platform's order: ADR-0014 on macOS, ADR-0035 on
+    /// Linux. `environment` and `home` default to the process's.
+    public static func resolve(environment: [String: String]? = nil, home: String? = nil) async -> Outcome {
+        let environment = environment ?? ProcessInfo.processInfo.environment
+        let home = home ?? FileManager.default.homeDirectoryForCurrentUser.path
+        #if os(Linux)
+            return resolveLinux(environment: environment, home: home)
+        #else
+            return await resolveDarwin(environment: environment, home: home)
+        #endif
+    }
+
+    /// The macOS order (ADR-0014). Commands are injected for deterministic tests. `xcode-select` reads the system
+    /// selection without an override; `xcrun` receives an explicit DEVELOPER_DIR, but never DYLD variables or the
+    /// caller's PATH.
+    static func resolveDarwin(
+        environment: [String: String],
+        home: String,
         commandLineTools: String = "/Library/Developer/CommandLineTools",
         command: (_ executable: String, _ arguments: [String], _ environment: [String: String]) async -> String? =
             systemProbe
     ) async -> Outcome {
-        let environment = environment ?? ProcessInfo.processInfo.environment
-        let home = home ?? FileManager.default.homeDirectoryForCurrentUser.path
-        var diagnostics: [String] = []
-        var attempted: Set<String> = []
-        func attempt(_ path: String, source: String) -> String? {
-            guard attempted.insert(path).inserted else { return nil }
-            let assessment = BinaryTrustChecker.assess(path)
-            if let reason = assessment.rejection {
-                diagnostics.append("libIndexStore: rejected \(source) \(assessment.path): \(reason)")
-                return nil
-            }
-            diagnostics.append("libIndexStore: selected \(source) \(assessment.path)")
-            return assessment.path
-        }
+        var trail = CandidateTrail()
+        func attempt(_ path: String, source: String) -> String? { trail.attempt(path, source: source) }
         func developer(_ path: String, source: String) -> String? {
             let path = path.trimmedWhitespace
             guard path.hasPrefix("/"), !path.utf8.contains(0) else {
-                diagnostics.append("libIndexStore: rejected \(source): not an absolute developer directory")
+                trail.note("libIndexStore: rejected \(source): not an absolute developer directory")
                 return nil
             }
             let directory = path.hasSuffix(".app") ? path + "/Contents/Developer" : path
@@ -154,14 +155,7 @@ public enum ToolchainResolution {
             }
             return nil
         }
-        func success(_ library: String) -> Outcome {
-            let server = sourceKitLSP(besideLibrary: library)
-            return Outcome(
-                libraryPath: library,
-                diagnostics: diagnostics + [server.diagnostic],
-                sourceKitLSPPath: server.path
-            )
-        }
+        func success(_ library: String) -> Outcome { trail.success(library) }
         if let override = environment["DEVELOPER_DIR"], !override.isEmpty,
             let library = developer(override, source: "DEVELOPER_DIR")
         {
@@ -172,7 +166,7 @@ public enum ToolchainResolution {
         if let selected = await command("/usr/bin/xcode-select", ["-p"], safeEnvironment) {
             if let library = developer(selected, source: "xcode-select") { return success(library) }
         } else {
-            diagnostics.append("libIndexStore: xcode-select unavailable or failed")
+            trail.note("libIndexStore: xcode-select unavailable or failed")
         }
         if let override = environment["DEVELOPER_DIR"], !override.isEmpty {
             safeEnvironment["DEVELOPER_DIR"] = override
@@ -184,7 +178,7 @@ public enum ToolchainResolution {
                 .appendingPathComponent("lib/libIndexStore.dylib").path
             if let library = attempt(library, source: "xcrun") { return success(library) }
         } else {
-            diagnostics.append("libIndexStore: xcrun unavailable, failed or returned a non-absolute path")
+            trail.note("libIndexStore: xcrun unavailable, failed or returned a non-absolute path")
         }
         let toolchains = URL(fileURLWithPath: home).appendingPathComponent("Library/Developer/Toolchains")
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: toolchains.path)) ?? []
@@ -196,8 +190,7 @@ public enum ToolchainResolution {
         if let library = attempt(commandLineTools + "/usr/lib/libIndexStore.dylib", source: "Command Line Tools") {
             return success(library)
         }
-        diagnostics.append("libIndexStore: no trusted library found")
-        return Outcome(libraryPath: nil, diagnostics: diagnostics)
+        return trail.failure()
     }
 
     /// Probes for two small, fixed system commands, with an explicitly scrubbed environment, through ``BoundedProcess``:

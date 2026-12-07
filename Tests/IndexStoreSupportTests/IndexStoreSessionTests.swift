@@ -6,39 +6,21 @@
     import SourceCorpus
     import Testing
 
-    /// A compiler to build fixture stores with, or nil when the machine has none.
-    private let compiler: (swiftc: String, sdk: String)? = {
-        guard let swiftc = run("/usr/bin/xcrun", ["--find", "swiftc"]),
-            let sdk = run("/usr/bin/xcrun", ["--show-sdk-path"])
-        else { return nil }
-        return (swiftc, sdk)
-    }()
-
     /// A trusted libIndexStore, or nil.
     private func library() async -> String? { await ToolchainResolution.resolve().libraryPath }
 
-    /// `executable`'s first line of output, or nil when it fails.
-    private func run(_ executable: String, _ arguments: [String], in directory: String? = nil) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory) }
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self).split(separator: "\n").first.map(String.init) ?? ""
-    }
-
     /// Probes A6, D1 and A1 of research 2026-10-29-index-store-reports-reviewed, on stores the compiler writes.
-    @Suite(.enabled("needs a trusted libIndexStore and swiftc") { await library() != nil && compiler != nil })
+    @Suite(
+        .enabled("needs a trusted libIndexStore and swiftc") {
+            await FixtureCompiler.canIndex()
+        }
+    )
     struct IndexStoreSessionTests {
         private struct Tree {
             let root: String
             let cache: String
+            /// The fixture compiler, found once for the tree.
+            let compiler: FixtureCompiler?
 
             func file(_ path: String, _ contents: String) throws -> String {
                 let full = root + "/" + path
@@ -55,11 +37,12 @@
                 throws
             {
                 guard let compiler else { return }
-                var arguments = [
-                    "-sdk", compiler.sdk, "-index-store-path", root + "/" + store, "-index-ignore-system-modules",
-                    "-module-name", module, "-parse-as-library", "-emit-module", "-emit-module-path",
-                    root + "/modules/" + module + ".swiftmodule",
-                ]
+                var arguments =
+                    compiler.platformArguments + [
+                        "-index-store-path", root + "/" + store, "-index-ignore-system-modules",
+                        "-module-name", module, "-parse-as-library", "-emit-module", "-emit-module-path",
+                        root + "/modules/" + module + ".swiftmodule",
+                    ]
                 if relative {
                     // swiftc sees the temporary directory as /private/var/…, so both spellings are mapped, and the
                     // sources are given relative to the working directory.
@@ -68,7 +51,7 @@
                 } else {
                     arguments += sources.map { root + "/" + $0 }
                 }
-                try #require(run(compiler.swiftc, arguments, in: root) != nil, "swiftc failed")
+                try #require(FixtureCompiler.firstLine(compiler.swiftc, arguments, in: root) != nil, "swiftc failed")
             }
 
             /// Every path under the root, to show nothing was created there.
@@ -78,7 +61,7 @@
         private func tree(_ body: (Tree) async throws -> Void) async throws {
             let base = FileManager.default.temporaryDirectory.appending(path: "index-session-\(UUID().uuidString)")
                 .resolvingSymlinksInPath().path
-            let tree = Tree(root: base + "/tree", cache: base + "/cache")
+            let tree = Tree(root: base + "/tree", cache: base + "/cache", compiler: await FixtureCompiler.find())
             try FileManager.default.createDirectory(atPath: tree.root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(atPath: base) }
             try "gitdir: none".write(toFile: tree.root + "/.git", atomically: true, encoding: .utf8)

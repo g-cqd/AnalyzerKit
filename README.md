@@ -7,7 +7,7 @@ Provides consistent SwiftPM/Xcode project discovery, symlink-safe corpus snapsho
 ## Requirements
 
 - Swift 6.4+ (Swift 6 language mode, strict memory safety)
-- macOS 15+ or Linux (`IndexStoreSupport` and CoreML embedding features are macOS-only)
+- macOS 15+ or Linux (CoreML embedding features are macOS-only). On Linux, a build that includes `IndexStoreSupport` passes `-Xcxx -I<toolchain>/usr/lib/swift -Xcxx -I<toolchain>/usr/lib/swift/Block` ([ADR-0035](docs/adr/0035-the-index-store-on-linux.md)); swift-ci adds them.
 
 ## Installation
 
