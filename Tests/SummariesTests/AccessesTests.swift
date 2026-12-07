@@ -354,6 +354,60 @@ import Testing
         #expect(write.map { !$0.currentDependencies.isEmpty } == true)
     }
 
+    @Test func `a call of the project's own mutating method writes the member it is called on`() {
+        // As `items.append(value)` writes `items`, `ledger.record(value)` writes `ledger` when `record` is a
+        // `mutating func` of the sources: the check of `ledger` before the await is stale at that write.
+        let result = accesses(
+            """
+            struct Ledger {
+                var entries: [Int] = []
+                mutating func record(_ value: Int) { entries.append(value) }
+                var isEmpty: Bool { entries.isEmpty }
+            }
+            actor Book {
+                var ledger = Ledger()
+                func add() async {
+                    if ledger.isEmpty {
+                        let value = await fetch()
+                        ledger.record(value)
+                    }
+                }
+                private func fetch() async -> Int { 1 }
+            }
+            """,
+            "Book",
+            "add"
+        )
+        #expect(staleWrites(result, "ledger").count == 1)
+    }
+
+    @Test func `a call of a non-mutating method of the sources writes nothing`() {
+        let result = accesses(
+            """
+            struct Ledger {
+                var entries: [Int] = []
+                func total() -> Int { entries.count }
+                var isEmpty: Bool { entries.isEmpty }
+            }
+            actor Book {
+                var ledger = Ledger()
+                var sum = 0
+                func add() async {
+                    if ledger.isEmpty {
+                        _ = await fetch()
+                        sum = ledger.total()
+                    }
+                }
+                private func fetch() async -> Int { 1 }
+            }
+            """,
+            "Book",
+            "add"
+        )
+        #expect(staleWrites(result, "ledger").isEmpty)
+        #expect(result?.accesses.contains { $0.kind == .write && $0.member == "ledger" } == false)
+    }
+
     @Test func `a write through nested subscripts writes the stored property`() {
         // swift-package-manager's dependenciesCache: checked under one withLock, written under another.
         let result = accesses(

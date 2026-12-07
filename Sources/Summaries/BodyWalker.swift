@@ -662,6 +662,14 @@ struct BodyWalker {
         do {
             callees.insert(key)
             callSites.append((key, Self.inCalleeFrame(held, receiver: receiver)))
+            // A `mutating` method of the sources writes the stored property it is called on, as a catalog mutation
+            // (`items.append`) does, whether or not its own summary is ready.
+            if corpus.functions[key]?.isMutating == true, let call, let receiver,
+                let member = Self.member(ofPath: receiver)
+            {
+                let deps = argumentDerivations(call)
+                _ = recording?.record(.write, member: member, at: call, held: held, dependsOn: deps)
+            }
             guard let calleeSummary = summaries[key] else {
                 // Not summarized yet (an earlier round) or not at all: nothing is claimed through it.
                 summary.unresolvedCalls += 1

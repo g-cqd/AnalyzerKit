@@ -66,6 +66,8 @@ struct FunctionDeclaration {
     /// An initializer: summarized (what it stores of its parameters), but no method of its type's rules, since its
     /// object is not shared before it returns.
     var isInitializer = false
+    /// A `mutating` method of a value type: a call writes the value it is called on, as a catalog mutation does.
+    var isMutating = false
     /// Whether its body uses `self` as a value (an argument, an assigned value): where a store of `self` can begin.
     var passesSelf = false
     /// Where its body is: the UTF-8 offset of its declaration (a function) or binding (a getter) in the file's active
@@ -590,6 +592,7 @@ private final class DeclarationCollector: SyntaxVisitor {
             path: path
         )
         declaration.isInitializer = isInitializer
+        declaration.isMutating = Self.has(modifiers, "mutating")
         if let body { declaration.bodyRange = body.position.utf8Offset..<body.endPosition.utf8Offset }
         // The body's references count; nested functions in it are locals, not members.
         if let body {
