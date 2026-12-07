@@ -3,6 +3,7 @@
 Release history for `analyzerkit`. Each release has a note in [`release-notes/`](release-notes/),
 which is also the body of its GitHub release.
 
+- [`v0.9.0`](release-notes/v0.9.0.md) (2026-12-07) — The index store on Linux (ADR-0035), `IndexQueries.positions(inFile:)`, and writes through the sources' own `mutating` methods in `Summaries`.
 - [`v0.8.3`](release-notes/v0.8.3.md) (2026-12-01) — Refresh `THIRD_PARTY_LICENSES.md` for Wave A–C Aemi ring (`1bd9267`/`187719d`/`05d5ec2`).
 - [`v0.8.2`](release-notes/v0.8.2.md) (2026-12-01) — TOPO-BFL + O'Reach 64-hub `ReachabilityIndex` (`.fusedBFL`), `PostDominatorTree`, Aemi `1bd9267` / AemiJSON `187719d` / AemiProtobuf `05d5ec2` ring alignment.
 - [`v0.8.1`](release-notes/v0.8.1.md) (2026-12-01) — `SectionBoundary.releasedRegions` for nested-lock precision; Aemi `cc43d16` / AemiJSON `6a621cb` / AemiProtobuf `25b8feb` ring alignment.
