@@ -111,6 +111,23 @@
             }
         }
 
+        @Test func `a file's occurrences are found by line and column, every one at that place`() async throws {
+            try await fixture { queries, _, use in
+                let file = queries.positions(inFile: use)
+                // `return store.fetch(id: 1)` on line 4: the call at column 18. The local `store` at column 12 is
+                // not in the index, which records declarations visible outside their function.
+                let call = file.occurrences(line: 4, column: 18)
+                #expect(call.map(\.name) == ["fetch(id:)"])
+                #expect(call.allSatisfy { $0.roles.contains(.call) && $0.file == SourcePath.canonical(use) })
+                #expect(file.occurrences(line: 4, column: 12).isEmpty)
+                #expect(file.occurrences(line: 4, column: 19).isEmpty)
+                #expect(file.occurrences(line: 99, column: 1).isEmpty)
+                // `_ = store.fetchAll()` on line 3, and the line-4 call: by column within each line.
+                #expect(file.occurrences(line: 3).map(\.name) == ["fetchAll()"])
+                #expect(file.occurrences(line: 4).map(\.column) == [18])
+            }
+        }
+
         @Test func `every path the store spells under /private/var comes back as the corpus spells it`() async throws {
             try await fixture { queries, store, use in
                 let all = queries.occurrences(inFile: store) + queries.occurrences(inFile: use)
