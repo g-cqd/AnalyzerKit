@@ -23,11 +23,7 @@ public enum XcodePackageTests {
     /// The directories of the local packages `project` (an `.xcodeproj`, absolute) references, in the project's order;
     /// nil when the project cannot be read.
     public static func localPackages(project: String) -> [String]? {
-        guard let data = FileManager.default.contents(atPath: project + "/project.pbxproj"),
-            let root = OpenStepPlist.parse(Array(data))?.dictionary,
-            let objects = root["objects"]?.dictionary, let rootID = root["rootObject"]?.string,
-            let projectObject = objects[rootID]?.dictionary
-        else { return nil }
+        guard let (objects, projectObject) = XcodeNativeTargets.projectObjects(project) else { return nil }
         let projectDirectory = ProjectPaths.parent(project)
         var seen: Set<String> = []
         return (projectObject["packageReferences"]?.strings ?? []).compactMap { id in

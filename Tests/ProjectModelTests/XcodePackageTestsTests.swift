@@ -58,7 +58,7 @@ import Testing
         let canonical = URL(fileURLWithPath: root).standardizedFileURL.path
         let packages = try #require(XcodePackageTests.localPackages(project: project))
         #expect(
-            packages.map { $0.replacingOccurrences(of: canonical, with: "") } == [
+            packages.map { String($0.dropFirst(canonical.count)) } == [
                 "/Modules/TripKit", "/Modules/WalletKit",
             ]
         )

@@ -32,13 +32,21 @@ public struct XcodeNativeTarget: Sendable, Hashable {
 
 /// Reads the native targets of a project from its `project.pbxproj`, never running Xcode.
 public enum XcodeNativeTargets {
-    /// The targets of the `.xcodeproj` at `project`, in the project's order; nil when it cannot be read.
-    public static func read(project: String) -> [XcodeNativeTarget]? {
+    /// The objects of the `.xcodeproj` at `project`, and its project object; nil when it cannot be read.
+    static func projectObjects(
+        _ project: String
+    ) -> (objects: [String: PlistValue], project: [String: PlistValue])? {
         guard let data = FileManager.default.contents(atPath: project + "/project.pbxproj"),
             let root = OpenStepPlist.parse(Array(data))?.dictionary,
             let objects = root["objects"]?.dictionary, let rootID = root["rootObject"]?.string,
             let projectObject = objects[rootID]?.dictionary
         else { return nil }
+        return (objects, projectObject)
+    }
+
+    /// The targets of the `.xcodeproj` at `project`, in the project's order; nil when it cannot be read.
+    public static func read(project: String) -> [XcodeNativeTarget]? {
+        guard let (objects, projectObject) = projectObjects(project) else { return nil }
         return (projectObject["targets"]?.strings ?? []).compactMap { id in
             guard let target = objects[id]?.dictionary, target["isa"]?.string == "PBXNativeTarget" else { return nil }
             let name = target["name"]?.string ?? id
