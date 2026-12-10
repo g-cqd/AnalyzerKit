@@ -36,7 +36,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.7.6"),
-        .package(url: "https://github.com/g-cqd/Aemi.git", from: "0.1.0"),
+        .package(url: "https://github.com/g-cqd/Aemi.git", from: "0.1.5"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
         .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
         .package(
@@ -45,9 +45,9 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            from: "0.1.0"
+            from: "0.1.2"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.1.4"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.2.5"),
     ],
     targets: [
         .target(
