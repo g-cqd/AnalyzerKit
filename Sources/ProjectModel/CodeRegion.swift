@@ -28,4 +28,13 @@ public struct CodeRegion: OptionSet, Sendable, Hashable {
 
     /// Top-level statements, which run when the file is executed.
     public static let script = CodeRegion(rawValue: 1 << 5)
+
+    /// Returns `true` iff `rawValue` represents production code (zero region flags set).
+    ///
+    /// @fc:proof realizes smt2:isProductionRegion
+    /// @fc:spec ensures: implies(result, rawValue == 0)
+    /// @fc:spec ensures: implies(rawValue != 0, !result)
+    public static func isProductionRegion(_ rawValue: UInt8) -> Bool {
+        rawValue == 0
+    }
 }

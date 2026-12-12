@@ -37,6 +37,40 @@
     }
 #endif
 
+/// Verified bit-addressing & worker-clamping primitives for parallel graph kernels.
+public enum ParallelGraphMath {
+    /// Clamps requested worker concurrency into `1 ... 64`.
+    ///
+    /// @fc:proof realizes smt2:clampedGraphWorkers
+    /// @fc:spec ensures: result >= 1
+    /// @fc:spec ensures: result <= 64
+    public static func clampedGraphWorkers(_ requested: Int) -> Int {
+        if requested < 1 { return 1 }
+        if requested > 64 { return 64 }
+        return requested
+    }
+
+    /// Computes the 64-bit word index for `bitIndex`.
+    ///
+    /// @fc:proof realizes smt2:bitmapWordIndex
+    /// @fc:spec requires: bitIndex >= 0
+    /// @fc:spec ensures: result >= 0
+    /// @fc:spec ensures: result * 64 <= bitIndex
+    public static func bitmapWordIndex(_ bitIndex: Int) -> Int {
+        bitIndex / 64
+    }
+
+    /// Computes the intra-word bit offset `0 ... 63` for `bitIndex`.
+    ///
+    /// @fc:proof realizes smt2:bitmapBitOffset
+    /// @fc:spec requires: bitIndex >= 0
+    /// @fc:spec ensures: result >= 0
+    /// @fc:spec ensures: result < 64
+    public static func bitmapBitOffset(_ bitIndex: Int) -> Int {
+        bitIndex & 63
+    }
+}
+
 /// Direction-switching predicates for hybrid top-down / bottom-up BFS
 /// (Beamer, Asanovic, Patterson 2012, *Direction-Optimizing Breadth-First Search*).
 ///

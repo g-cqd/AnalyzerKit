@@ -28,6 +28,29 @@ public enum JobLimits {
     /// The exit status of a run stopped by a limit (`EX_TEMPFAIL`).
     public static let exitStatus: Int32 = 75
 
+    /// Checks whether `used` is within `limit` (with `limit == 0` meaning unlimited).
+    ///
+    /// @fc:proof realizes smt2:isWithinJobLimit
+    /// @fc:spec requires: used >= 0
+    /// @fc:spec requires: limit >= 0
+    /// @fc:spec ensures: implies(limit == 0, result)
+    /// @fc:spec ensures: implies(limit > 0 && used > limit, !result)
+    public static func isWithinJobLimit(used: Int, limit: Int) -> Bool {
+        limit == 0 || used <= limit
+    }
+
+    /// Computes remaining job quota without underflow.
+    ///
+    /// @fc:proof realizes smt2:remainingJobQuota
+    /// @fc:spec requires: used >= 0
+    /// @fc:spec requires: limit >= 0
+    /// @fc:spec ensures: result >= 0
+    /// @fc:spec ensures: result <= limit
+    /// @fc:spec ensures: implies(used <= limit, used + result == limit)
+    public static func remainingJobQuota(used: Int, limit: Int) -> Int {
+        used <= limit ? limit - used : 0
+    }
+
     /// A limit the run reached.
     public struct Exceeded: Error, Sendable, Equatable, CustomStringConvertible {
         public let what: String

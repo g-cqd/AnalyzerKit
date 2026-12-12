@@ -1,0 +1,5 @@
+name = "AnalyzerKitSpec"
+defaultTargets = ["AnalyzerKitSpec"]
+
+[[lean_lib]]
+name = "AnalyzerKitSpec"

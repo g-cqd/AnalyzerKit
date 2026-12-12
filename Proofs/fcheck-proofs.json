@@ -1,0 +1,17 @@
+{
+  "proofs": {
+    "smt2": {
+      "paths": ["smt"],
+      "solver": "aemiformal",
+      "verify": true
+    },
+    "require": [
+      "smt2:bitmapBitOffset",
+      "smt2:bitmapWordIndex",
+      "smt2:clampedGraphWorkers",
+      "smt2:isProductionRegion",
+      "smt2:isWithinJobLimit",
+      "smt2:remainingJobQuota"
+    ]
+  }
+}

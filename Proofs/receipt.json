@@ -1,0 +1,82 @@
+{
+  "allowedAxioms" : [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "citations" : [
+    {
+      "codeFingerprint" : "f5033bd0bcdf09e98441d2388073834de85324ec07e67f44a7809df67bc2e0d7",
+      "declaration" : "JobLimits.isWithinJobLimit(used:limit:)",
+      "line" : 33,
+      "path" : "Sources/CorpusScan/JobLimits.swift",
+      "reference" : "smt2:isWithinJobLimit",
+      "role" : "realizes",
+      "statementFingerprint" : "7046ecf5959bf82f7a13d4aea2a8941120e2b5d9e841cd7443e76356b6b84646"
+    },
+    {
+      "codeFingerprint" : "c159b6f57d622faa780d54e177f454117d2abc310202f0e7073ff2857733f99e",
+      "declaration" : "JobLimits.remainingJobQuota(used:limit:)",
+      "line" : 44,
+      "path" : "Sources/CorpusScan/JobLimits.swift",
+      "reference" : "smt2:remainingJobQuota",
+      "role" : "realizes",
+      "statementFingerprint" : "7c80d4bd00375438c724304eeede4cb5d18e9c980a7572c653323bf888798fda"
+    },
+    {
+      "codeFingerprint" : "8f4cd90afe54d56be7f996ea0cfbdd49de4c81f1bfd1bdf3ac860bb32ffad2a1",
+      "declaration" : "ParallelGraphMath.clampedGraphWorkers(_:)",
+      "line" : 44,
+      "path" : "Sources/ControlFlow/ParallelGraphSupport.swift",
+      "reference" : "smt2:clampedGraphWorkers",
+      "role" : "realizes",
+      "statementFingerprint" : "dc3f63b70703b97e4bb97a25b04d4faed2c60dde0f13251e0a1f550d89ef27fd"
+    },
+    {
+      "codeFingerprint" : "458ac426c8da66884781c320d1ef036df37006b70478f7b98709e30f86bfdfc7",
+      "declaration" : "ParallelGraphMath.bitmapWordIndex(_:)",
+      "line" : 55,
+      "path" : "Sources/ControlFlow/ParallelGraphSupport.swift",
+      "reference" : "smt2:bitmapWordIndex",
+      "role" : "realizes",
+      "statementFingerprint" : "191036f58b464131d733aea80b278e18d048a0741c0d37d60aa59b14c5427b9b"
+    },
+    {
+      "codeFingerprint" : "70119fe5de8b4a375759813a1259384d9034699c23d931449cafe63db2fb8c64",
+      "declaration" : "ParallelGraphMath.bitmapBitOffset(_:)",
+      "line" : 65,
+      "path" : "Sources/ControlFlow/ParallelGraphSupport.swift",
+      "reference" : "smt2:bitmapBitOffset",
+      "role" : "realizes",
+      "statementFingerprint" : "8492a350e75a705125cdbd4e3e9a295e4ee714d7924346355a37a5938b0d495d"
+    },
+    {
+      "codeFingerprint" : "fbe85890c4abeb4931e9161aa39c14e7655bc0cf683f7fc537e138d2b755c215",
+      "declaration" : "CodeRegion.isProductionRegion(_:)",
+      "line" : 34,
+      "path" : "Sources/ProjectModel/CodeRegion.swift",
+      "reference" : "smt2:isProductionRegion",
+      "role" : "realizes",
+      "statementFingerprint" : "1939d7c82ce41f96a42c4b8ee2bb733a7d378b23b379e5e230be8f50150bdbf5"
+    }
+  ],
+  "findings" : [],
+  "provers" : [
+    {
+      "mode" : "solver",
+      "prover" : "smt2",
+      "solverChecksPassed" : 6,
+      "statementsChecked" : 14,
+      "toolchain" : "aemiformal"
+    }
+  ],
+  "schemaVersion" : 1,
+  "status" : "verified",
+  "tcbAssumptions" : [
+    "Swift compiler (swiftc) and target platform semantics",
+    "SwiftSyntax source parser and AST token fingerprinting",
+    "smt2 SMT solver (aemiformal)"
+  ],
+  "tool" : "fcheck",
+  "version" : "0.11.0"
+}
