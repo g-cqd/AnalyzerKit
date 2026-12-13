@@ -48,6 +48,7 @@ let package = Package(
             from: "0.1.2"
         ),
         .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.2.5"),
+        .package(url: "https://github.com/g-cqd/ProjectKit.git", from: "0.1.0"),
     ],
     targets: [
         .target(
@@ -153,6 +154,7 @@ let package = Package(
             name: "ProjectModel",
             dependencies: [
                 "SourceCorpus",
+                .product(name: "ProjectKit", package: "ProjectKit"),
                 .product(name: "AemiFileSystem", package: "Aemi"),
                 .product(name: "AemiText", package: "Aemi"),
                 .product(name: "AemiJSON", package: "AemiJSON"),

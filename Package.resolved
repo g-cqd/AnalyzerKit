@@ -1,5 +1,5 @@
 {
-  "originHash" : "f8ce0bb8741b71ea74aa2b8db65e9a51d82b2d8acf0121c88d9a780907d22e33",
+  "originHash" : "2796ccc15bc681df7026be6f2b88f8739b38110cd8033354a44524cb62241d73",
   "pins" : [
     {
       "identity" : "aemi",
@@ -43,6 +43,15 @@
       "location" : "https://github.com/swiftlang/indexstore-db.git",
       "state" : {
         "revision" : "0390867818c28241af4650eb4ef29af5669335a3"
+      }
+    },
+    {
+      "identity" : "projectkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/g-cqd/ProjectKit.git",
+      "state" : {
+        "revision" : "684036a8413e033c50a4944e0b9d2091c14598e8",
+        "version" : "0.1.0"
       }
     },
     {
