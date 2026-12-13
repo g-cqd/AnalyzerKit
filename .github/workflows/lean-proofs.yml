@@ -46,7 +46,7 @@ jobs:
         run: |
           FCHECK=/tmp/fcheck-0.11.0-linux-x86_64/fcheck
           "$FCHECK" verify Sources --solver aemiformal --emit-smt2 Proofs/smt --emit-lean-project Proofs/AnalyzerKitSpec --module-name AnalyzerKitSpec --check-generated
-          "$FCHECK" proofs Sources/CorpusScan Sources/ControlFlow Sources/ProjectModel/CodeRegion.swift --config Proofs/fcheck-proofs.json --verify-smt --strict --receipt /tmp/ci-receipt.json
+          "$FCHECK" proofs Sources/CorpusScan Sources/ControlFlow Sources/SourceCorpus Sources/ProjectModel/CodeRegion.swift Sources/ProjectModel/SyntaxDepth.swift --config Proofs/fcheck-proofs.json --verify-smt --strict --receipt /tmp/ci-receipt.json
           cat /tmp/ci-receipt.json
 
   lean-check:

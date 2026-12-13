@@ -59,6 +59,42 @@ theorem bitmapBitOffset_spec (bitIndex : Int64) :
   unfold bitmapBitOffset_pre bitmapBitOffset_post bitmapBitOffset
   bv_decide
 
+/-- Precondition of `ReachabilityIndex.clampedGrailDimensions(_:)`. -/
+def clampedGrailDimensions_pre (dimensions : Int64) : Prop :=
+  True
+
+/-- Postcondition of `ReachabilityIndex.clampedGrailDimensions(_:)`. -/
+def clampedGrailDimensions_post (dimensions : Int64) (result : Int64) : Prop :=
+  (result ≥ 1) ∧ (result ≤ 8)
+
+/-- Executable Lean 4 model lifted from `ReachabilityIndex.clampedGrailDimensions(_:)`. -/
+def clampedGrailDimensions (dimensions : Int64) : Int64 :=
+  if (dimensions < 1) then 1 else if (dimensions > 8) then 8 else dimensions
+
+/-- Kernel-checked functional specification theorem for `ReachabilityIndex.clampedGrailDimensions(_:)`. -/
+theorem clampedGrailDimensions_spec (dimensions : Int64) :
+    clampedGrailDimensions_pre dimensions → clampedGrailDimensions_post dimensions (clampedGrailDimensions dimensions) := by
+  unfold clampedGrailDimensions_pre clampedGrailDimensions_post clampedGrailDimensions
+  bv_decide
+
+/-- Precondition of `ReachabilityIndex.oReachPositiveCut(hubOut:hubIn:)`. -/
+def oReachPositiveCut_pre (hubOut : UInt64) (hubIn : UInt64) : Prop :=
+  True
+
+/-- Postcondition of `ReachabilityIndex.oReachPositiveCut(hubOut:hubIn:)`. -/
+def oReachPositiveCut_post (hubOut : UInt64) (hubIn : UInt64) (result : Bool) : Prop :=
+  (result = ((decide (((hubOut &&& hubIn)) ≠ 0))))
+
+/-- Executable Lean 4 model lifted from `ReachabilityIndex.oReachPositiveCut(hubOut:hubIn:)`. -/
+def oReachPositiveCut (hubOut : UInt64) (hubIn : UInt64) : Bool :=
+  (decide (((hubOut &&& hubIn)) ≠ 0))
+
+/-- Kernel-checked functional specification theorem for `ReachabilityIndex.oReachPositiveCut(hubOut:hubIn:)`. -/
+theorem oReachPositiveCut_spec (hubOut : UInt64) (hubIn : UInt64) :
+    oReachPositiveCut_pre hubOut hubIn → oReachPositiveCut_post hubOut hubIn (oReachPositiveCut hubOut hubIn) := by
+  unfold oReachPositiveCut_pre oReachPositiveCut_post oReachPositiveCut
+  bv_decide
+
 /-- Precondition of `JobLimits.isWithinJobLimit(used:limit:)`. -/
 def isWithinJobLimit_pre (used : Int64) (limit : Int64) : Prop :=
   (used ≥ 0) ∧ (limit ≥ 0)
@@ -111,6 +147,96 @@ def isProductionRegion (rawValue : UInt8) : Bool :=
 theorem isProductionRegion_spec (rawValue : UInt8) :
     isProductionRegion_pre rawValue → isProductionRegion_post rawValue (isProductionRegion rawValue) := by
   unfold isProductionRegion_pre isProductionRegion_post isProductionRegion
+  bv_decide
+
+/-- Precondition of `SyntaxDepth.exceedsSyntaxDepthLimit(depth:limit:)`. -/
+def exceedsSyntaxDepthLimit_pre (depth : Int64) (limit : Int64) : Prop :=
+  (depth ≥ 1) ∧ (limit ≥ 0)
+
+/-- Postcondition of `SyntaxDepth.exceedsSyntaxDepthLimit(depth:limit:)`. -/
+def exceedsSyntaxDepthLimit_post (depth : Int64) (limit : Int64) (result : Bool) : Prop :=
+  ((¬ (result = true)) → (depth ≤ limit))
+
+/-- Executable Lean 4 model lifted from `SyntaxDepth.exceedsSyntaxDepthLimit(depth:limit:)`. -/
+def exceedsSyntaxDepthLimit (depth : Int64) (limit : Int64) : Bool :=
+  (decide (depth > limit))
+
+/-- Kernel-checked functional specification theorem for `SyntaxDepth.exceedsSyntaxDepthLimit(depth:limit:)`. -/
+theorem exceedsSyntaxDepthLimit_spec (depth : Int64) (limit : Int64) :
+    exceedsSyntaxDepthLimit_pre depth limit → exceedsSyntaxDepthLimit_post depth limit (exceedsSyntaxDepthLimit depth limit) := by
+  unfold exceedsSyntaxDepthLimit_pre exceedsSyntaxDepthLimit_post exceedsSyntaxDepthLimit
+  bv_decide
+
+/-- Precondition of `BoundedFileReader.isWithinByteCap(size:cap:)`. -/
+def isWithinByteCap_pre (size : Int64) (cap : Int64) : Prop :=
+  (cap ≥ 0)
+
+/-- Postcondition of `BoundedFileReader.isWithinByteCap(size:cap:)`. -/
+def isWithinByteCap_post (size : Int64) (cap : Int64) (result : Bool) : Prop :=
+  ((result = true) → ((size ≥ 0) ∧ (size ≤ cap)))
+
+/-- Executable Lean 4 model lifted from `BoundedFileReader.isWithinByteCap(size:cap:)`. -/
+def isWithinByteCap (size : Int64) (cap : Int64) : Bool :=
+  ((decide (size ≥ 0)) && (decide (size ≤ cap)))
+
+/-- Kernel-checked functional specification theorem for `BoundedFileReader.isWithinByteCap(size:cap:)`. -/
+theorem isWithinByteCap_spec (size : Int64) (cap : Int64) :
+    isWithinByteCap_pre size cap → isWithinByteCap_post size cap (isWithinByteCap size cap) := by
+  unfold isWithinByteCap_pre isWithinByteCap_post isWithinByteCap
+  bv_decide
+
+/-- Precondition of `LineIndex.isValidLineNumber(_:lineCount:)`. -/
+def isValidLineNumber_pre (line : Int64) (lineCount : Int64) : Prop :=
+  (lineCount ≥ 1)
+
+/-- Postcondition of `LineIndex.isValidLineNumber(_:lineCount:)`. -/
+def isValidLineNumber_post (line : Int64) (lineCount : Int64) (result : Bool) : Prop :=
+  ((result = true) → ((line ≥ 1) ∧ (line ≤ lineCount)))
+
+/-- Executable Lean 4 model lifted from `LineIndex.isValidLineNumber(_:lineCount:)`. -/
+def isValidLineNumber (line : Int64) (lineCount : Int64) : Bool :=
+  ((decide (line ≥ 1)) && (decide (line ≤ lineCount)))
+
+/-- Kernel-checked functional specification theorem for `LineIndex.isValidLineNumber(_:lineCount:)`. -/
+theorem isValidLineNumber_spec (line : Int64) (lineCount : Int64) :
+    isValidLineNumber_pre line lineCount → isValidLineNumber_post line lineCount (isValidLineNumber line lineCount) := by
+  unfold isValidLineNumber_pre isValidLineNumber_post isValidLineNumber
+  bv_decide
+
+/-- Precondition of `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
+def clampedUTF8ByteOffset_pre (start : Int64) (end : Int64) (utf8Column : Int64) : Prop :=
+  (start ≥ 0) ∧ (start ≤ 1_000_000_000) ∧ (end ≥ start) ∧ (end ≤ 1_000_000_000) ∧ (utf8Column ≥ (-1_000_000)) ∧ (utf8Column ≤ 1_000_000_000)
+
+/-- Postcondition of `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
+def clampedUTF8ByteOffset_post (start : Int64) (end : Int64) (utf8Column : Int64) (result : Int64) : Prop :=
+  (result ≥ start) ∧ (result ≤ end)
+
+/-- Executable Lean 4 model lifted from `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
+def clampedUTF8ByteOffset (start : Int64) (end : Int64) (utf8Column : Int64) : Int64 :=
+  let delta := (if (utf8Column > 1) then (utf8Column - 1) else 0); let span := (end - start); let bounded := (if (delta < span) then delta else span); (start + bounded)
+
+/-- Kernel-checked functional specification theorem for `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
+theorem clampedUTF8ByteOffset_spec (start : Int64) (end : Int64) (utf8Column : Int64) :
+    clampedUTF8ByteOffset_pre start end utf8Column → clampedUTF8ByteOffset_post start end utf8Column (clampedUTF8ByteOffset start end utf8Column) := by
+  unfold clampedUTF8ByteOffset_pre clampedUTF8ByteOffset_post clampedUTF8ByteOffset
+  bv_decide
+
+/-- Precondition of `LineIndex.utf8ColumnFromOffset(offset:lineStart:)`. -/
+def utf8ColumnFromOffset_pre (offset : Int64) (lineStart : Int64) : Prop :=
+  (lineStart ≥ 0) ∧ (lineStart ≤ 1_000_000_000) ∧ (offset ≥ lineStart) ∧ (offset ≤ 1_000_000_000)
+
+/-- Postcondition of `LineIndex.utf8ColumnFromOffset(offset:lineStart:)`. -/
+def utf8ColumnFromOffset_post (offset : Int64) (lineStart : Int64) (result : Int64) : Prop :=
+  (result ≥ 1) ∧ (result = ((offset - lineStart) + 1))
+
+/-- Executable Lean 4 model lifted from `LineIndex.utf8ColumnFromOffset(offset:lineStart:)`. -/
+def utf8ColumnFromOffset (offset : Int64) (lineStart : Int64) : Int64 :=
+  ((offset - lineStart) + 1)
+
+/-- Kernel-checked functional specification theorem for `LineIndex.utf8ColumnFromOffset(offset:lineStart:)`. -/
+theorem utf8ColumnFromOffset_spec (offset : Int64) (lineStart : Int64) :
+    utf8ColumnFromOffset_pre offset lineStart → utf8ColumnFromOffset_post offset lineStart (utf8ColumnFromOffset offset lineStart) := by
+  unfold utf8ColumnFromOffset_pre utf8ColumnFromOffset_post utf8ColumnFromOffset
   bv_decide
 
 end AnalyzerKitSpec

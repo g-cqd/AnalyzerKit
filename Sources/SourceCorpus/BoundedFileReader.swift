@@ -33,6 +33,15 @@ public enum BoundedFileReader {
     /// 16 MiB: a Swift source file larger than this is generated or hostile.
     public static let sourceByteCap = 16 << 20
 
+    /// Checks whether a file size `size` is non-negative and within `cap`.
+    ///
+    /// @fc:proof realizes smt2:isWithinByteCap
+    /// @fc:spec requires: cap >= 0
+    /// @fc:spec ensures: implies(result, size >= 0 && size <= cap)
+    public static func isWithinByteCap(size: Int, cap: Int) -> Bool {
+        size >= 0 && size <= cap
+    }
+
     /// The bytes of the regular file at `path`.
     ///
     /// One `open`, one `fstat` and one positioned read: the size checked is the size of the descriptor
@@ -48,7 +57,7 @@ public enum BoundedFileReader {
             defer { file.close() }
             guard isRegularFile(file.fileDescriptor) else { throw Failure.notRegularFile }
             let size = try file.fileSize()
-            guard size <= cap else { throw Failure.tooLarge(cap: cap) }
+            guard isWithinByteCap(size: size, cap: cap) else { throw Failure.tooLarge(cap: cap) }
             var bytes = [UInt8](repeating: 0, count: size)
             try bytes.withUnsafeMutableBytes { buffer in try unsafe file.pread(into: buffer, at: 0) }
             return bytes

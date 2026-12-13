@@ -58,6 +58,26 @@ public struct ReachabilityIndex: Sendable {
     private let post: [Int]
     private let dimensions: Int
 
+    /// Clamps GRAIL interval label dimensions into `1 ... 8`.
+    ///
+    /// @fc:proof realizes smt2:clampedGrailDimensions
+    /// @fc:spec ensures: result >= 1
+    /// @fc:spec ensures: result <= 8
+    static func clampedGrailDimensions(_ dimensions: Int) -> Int {
+        if dimensions < 1 { return 1 }
+        if dimensions > 8 { return 8 }
+        return dimensions
+    }
+
+    /// O'Reach 64-hub positive-cut witness: non-zero intersection proves `u` reaches `v` through a shared hub.
+    ///
+    /// @fc:proof realizes smt2:oReachPositiveCut
+    /// @fc:spec ensures: result == ((hubOut & hubIn) != 0)
+    @inline(__always)
+    static func oReachPositiveCut(hubOut: UInt64, hubIn: UInt64) -> Bool {
+        (hubOut & hubIn) != 0
+    }
+
     /// Builds a reachability index over `nodeCount` nodes with outgoing edges `adjacency`.
     /// - Parameters:
     ///   - nodeCount: Number of vertices `0..<nodeCount`.
@@ -71,7 +91,7 @@ public struct ReachabilityIndex: Sendable {
         strategy: PruningStrategy = .fusedBFL
     ) {
         self.nodeCount = max(0, nodeCount)
-        let dims = max(1, min(dimensions, 8))
+        let dims = Self.clampedGrailDimensions(dimensions)
         self.dimensions = dims
         self.strategy = strategy
         guard self.nodeCount > 0 else {
@@ -310,13 +330,13 @@ public struct ReachabilityIndex: Sendable {
         var stack: [Int] = []
         stack.reserveCapacity(16)
         for v in dag[cs] where mayReach(v, ct) {
-            if useHubs, (hubReachOut[v] & targetHubIn) != 0 { return true }
+            if useHubs, Self.oReachPositiveCut(hubOut: hubReachOut[v], hubIn: targetHubIn) { return true }
             if visited.insert(v).inserted { stack.append(v) }
         }
         while let u = stack.popLast() {
             for v in dag[u] {
                 if v == ct { return true }
-                if useHubs, (hubReachOut[v] & targetHubIn) != 0 { return true }
+                if useHubs, Self.oReachPositiveCut(hubOut: hubReachOut[v], hubIn: targetHubIn) { return true }
                 if mayReach(v, ct), visited.insert(v).inserted {
                     stack.append(v)
                 }

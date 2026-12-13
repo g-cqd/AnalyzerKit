@@ -51,6 +51,60 @@
       "statementFingerprint" : "8492a350e75a705125cdbd4e3e9a295e4ee714d7924346355a37a5938b0d495d"
     },
     {
+      "codeFingerprint" : "21ab37e2c66251cc98fbb7c4087ad1018bf2c62cd8f7a0bba6eb38e9297b229e",
+      "declaration" : "ReachabilityIndex.clampedGrailDimensions(_:)",
+      "line" : 63,
+      "path" : "Sources/ControlFlow/ReachabilityIndex.swift",
+      "reference" : "smt2:clampedGrailDimensions",
+      "role" : "realizes",
+      "statementFingerprint" : "573af59396950ac2688666458de0c7edda5b1a05b350ea35b82243c1a26b9c0b"
+    },
+    {
+      "codeFingerprint" : "e11fe5d28bb51029f6299df75c6a09fc012945089ed856a6629988f829c67eb7",
+      "declaration" : "ReachabilityIndex.oReachPositiveCut(hubOut:hubIn:)",
+      "line" : 74,
+      "path" : "Sources/ControlFlow/ReachabilityIndex.swift",
+      "reference" : "smt2:oReachPositiveCut",
+      "role" : "realizes",
+      "statementFingerprint" : "7ea0d9fc6ce8b2e723a39a4e986ecf4ff240316e14e323516189c48cd73ec7cc"
+    },
+    {
+      "codeFingerprint" : "b2f199922579930a902394d1c80c39e7b1a5c54138bc00f1c9eda36cea1f9513",
+      "declaration" : "BoundedFileReader.isWithinByteCap(size:cap:)",
+      "line" : 38,
+      "path" : "Sources/SourceCorpus/BoundedFileReader.swift",
+      "reference" : "smt2:isWithinByteCap",
+      "role" : "realizes",
+      "statementFingerprint" : "a92be431799f5cfed19e1af4c67ad06feedcea05a3b79e28c89efb3550a9f787"
+    },
+    {
+      "codeFingerprint" : "4989ef7d27dc2714c59ddbea780ae74e2a8c9b4feb6d76991a6dc96d944a6437",
+      "declaration" : "LineIndex.isValidLineNumber(_:lineCount:)",
+      "line" : 43,
+      "path" : "Sources/SourceCorpus/LineIndex.swift",
+      "reference" : "smt2:isValidLineNumber",
+      "role" : "realizes",
+      "statementFingerprint" : "4f489f29d114418d4a2712402185a36933bbb0fdfeca4ab9f26609d02d551701"
+    },
+    {
+      "codeFingerprint" : "36805293090cba6438969a62f9eec804f02481f7420df3b15291520ab5d854ca",
+      "declaration" : "LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)",
+      "line" : 52,
+      "path" : "Sources/SourceCorpus/LineIndex.swift",
+      "reference" : "smt2:clampedUTF8ByteOffset",
+      "role" : "realizes",
+      "statementFingerprint" : "5f7e452ee7ea698306de623b76029419d8800b55847a8f8673be4a3d5544c436"
+    },
+    {
+      "codeFingerprint" : "0ac05f29db31839768c96106b66bcf3fea6a2bc3019d86646791317fb4899777",
+      "declaration" : "LineIndex.utf8ColumnFromOffset(offset:lineStart:)",
+      "line" : 70,
+      "path" : "Sources/SourceCorpus/LineIndex.swift",
+      "reference" : "smt2:utf8ColumnFromOffset",
+      "role" : "realizes",
+      "statementFingerprint" : "4b9b762bf3d1d3793a387d02b3e5026c5bee1ed68b89194dba0cb38da6ebd7e6"
+    },
+    {
       "codeFingerprint" : "fbe85890c4abeb4931e9161aa39c14e7655bc0cf683f7fc537e138d2b755c215",
       "declaration" : "CodeRegion.isProductionRegion(_:)",
       "line" : 34,
@@ -58,6 +112,15 @@
       "reference" : "smt2:isProductionRegion",
       "role" : "realizes",
       "statementFingerprint" : "1939d7c82ce41f96a42c4b8ee2bb733a7d378b23b379e5e230be8f50150bdbf5"
+    },
+    {
+      "codeFingerprint" : "22bc810a11f7b0c1e6d10503159336d61dd68b3df73a4c4fc333adee93768d7c",
+      "declaration" : "SyntaxDepth.exceedsSyntaxDepthLimit(depth:limit:)",
+      "line" : 14,
+      "path" : "Sources/ProjectModel/SyntaxDepth.swift",
+      "reference" : "smt2:exceedsSyntaxDepthLimit",
+      "role" : "realizes",
+      "statementFingerprint" : "a42ed4e4a35d9672f4b2b45ac7cf526a37ed6db75ee933197419c003a67ad8cc"
     }
   ],
   "findings" : [],
@@ -65,8 +128,8 @@
     {
       "mode" : "solver",
       "prover" : "smt2",
-      "solverChecksPassed" : 6,
-      "statementsChecked" : 14,
+      "solverChecksPassed" : 13,
+      "statementsChecked" : 35,
       "toolchain" : "aemiformal"
     }
   ],
@@ -78,5 +141,5 @@
     "smt2 SMT solver (aemiformal)"
   ],
   "tool" : "fcheck",
-  "version" : "0.11.0"
+  "version" : "0.8.3"
 }

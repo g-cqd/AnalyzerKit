@@ -8,10 +8,17 @@
     "require": [
       "smt2:bitmapBitOffset",
       "smt2:bitmapWordIndex",
+      "smt2:clampedGrailDimensions",
       "smt2:clampedGraphWorkers",
+      "smt2:clampedUTF8ByteOffset",
+      "smt2:exceedsSyntaxDepthLimit",
       "smt2:isProductionRegion",
+      "smt2:isValidLineNumber",
+      "smt2:isWithinByteCap",
       "smt2:isWithinJobLimit",
-      "smt2:remainingJobQuota"
+      "smt2:oReachPositiveCut",
+      "smt2:remainingJobQuota",
+      "smt2:utf8ColumnFromOffset"
     ]
   }
 }

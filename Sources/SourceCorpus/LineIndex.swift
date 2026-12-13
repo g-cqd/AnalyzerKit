@@ -38,12 +38,53 @@ public struct LineIndex: Sendable {
         return lines.line(containing: offset) + 1
     }
 
+    /// Checks whether a 1-based line number lies within `1 ... lineCount`.
+    ///
+    /// @fc:proof realizes smt2:isValidLineNumber
+    /// @fc:spec requires: lineCount >= 1
+    /// @fc:spec ensures: implies(result, line >= 1 && line <= lineCount)
+    static func isValidLineNumber(_ line: Int, lineCount: Int) -> Bool {
+        line >= 1 && line <= lineCount
+    }
+
+    /// Clamps a 1-based UTF-8 column into the byte range `start ... end` without overflow.
+    ///
+    /// @fc:proof realizes smt2:clampedUTF8ByteOffset
+    /// @fc:spec requires: start >= 0
+    /// @fc:spec requires: start <= 1_000_000_000
+    /// @fc:spec requires: end >= start
+    /// @fc:spec requires: end <= 1_000_000_000
+    /// @fc:spec requires: utf8Column >= -1_000_000
+    /// @fc:spec requires: utf8Column <= 1_000_000_000
+    /// @fc:spec ensures: result >= start
+    /// @fc:spec ensures: result <= end
+    static func clampedUTF8ByteOffset(start: Int, end: Int, utf8Column: Int) -> Int {
+        let delta = utf8Column > 1 ? utf8Column - 1 : 0
+        let span = end - start
+        let bounded = delta < span ? delta : span
+        return start + bounded
+    }
+
+    /// Converts a byte offset on a line starting at `lineStart` into a 1-based UTF-8 column.
+    ///
+    /// @fc:proof realizes smt2:utf8ColumnFromOffset
+    /// @fc:spec requires: lineStart >= 0
+    /// @fc:spec requires: lineStart <= 1_000_000_000
+    /// @fc:spec requires: offset >= lineStart
+    /// @fc:spec requires: offset <= 1_000_000_000
+    /// @fc:spec ensures: result >= 1
+    /// @fc:spec ensures: result == offset - lineStart + 1
+    static func utf8ColumnFromOffset(offset: Int, lineStart: Int) -> Int {
+        offset - lineStart + 1
+    }
+
     /// The 0-based UTF-16 offset of the 1-based UTF-8 `utf8Column` on 1-based `line`; a column past the end of the line
     /// is clamped to it. Nil when there is no such line.
     public func utf16Offset(line: Int, utf8Column: Int) -> Int? {
         guard exists(line) else { return nil }
         let start = lines.start(ofLine: line - 1)
-        let offset = start + min(max(utf8Column - 1, 0), lines.end(ofLine: line - 1) - start)
+        let end = lines.end(ofLine: line - 1)
+        let offset = Self.clampedUTF8ByteOffset(start: start, end: end, utf8Column: utf8Column)
         return lines.position(of: offset, in: .utf16).character
     }
 
@@ -54,8 +95,8 @@ public struct LineIndex: Sendable {
         guard exists(line),
             let offset = lines.offset(of: .init(line: line - 1, character: max(utf16Offset, 0)), in: .utf16)
         else { return nil }
-        return offset - lines.start(ofLine: line - 1) + 1
+        return Self.utf8ColumnFromOffset(offset: offset, lineStart: lines.start(ofLine: line - 1))
     }
 
-    private func exists(_ line: Int) -> Bool { line >= 1 && line <= lines.lineCount }
+    private func exists(_ line: Int) -> Bool { Self.isValidLineNumber(line, lineCount: lines.lineCount) }
 }
