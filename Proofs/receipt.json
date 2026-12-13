@@ -87,13 +87,13 @@
       "statementFingerprint" : "4f489f29d114418d4a2712402185a36933bbb0fdfeca4ab9f26609d02d551701"
     },
     {
-      "codeFingerprint" : "36805293090cba6438969a62f9eec804f02481f7420df3b15291520ab5d854ca",
-      "declaration" : "LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)",
+      "codeFingerprint" : "01af3e443166300a95138400a2a5884dcdbd37efa9334236a3c1e762ba993c1e",
+      "declaration" : "LineIndex.clampedUTF8ByteOffset(start:endOffset:utf8Column:)",
       "line" : 52,
       "path" : "Sources/SourceCorpus/LineIndex.swift",
       "reference" : "smt2:clampedUTF8ByteOffset",
       "role" : "realizes",
-      "statementFingerprint" : "5f7e452ee7ea698306de623b76029419d8800b55847a8f8673be4a3d5544c436"
+      "statementFingerprint" : "61dd669c9c32f5824f6f7731f693dc0575aee267c3e4bddf3235d92849e33665"
     },
     {
       "codeFingerprint" : "0ac05f29db31839768c96106b66bcf3fea6a2bc3019d86646791317fb4899777",

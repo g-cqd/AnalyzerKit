@@ -203,21 +203,21 @@ theorem isValidLineNumber_spec (line : Int64) (lineCount : Int64) :
   unfold isValidLineNumber_pre isValidLineNumber_post isValidLineNumber
   bv_decide
 
-/-- Precondition of `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
-def clampedUTF8ByteOffset_pre (start : Int64) (end : Int64) (utf8Column : Int64) : Prop :=
-  (start ≥ 0) ∧ (start ≤ 1_000_000_000) ∧ (end ≥ start) ∧ (end ≤ 1_000_000_000) ∧ (utf8Column ≥ (-1_000_000)) ∧ (utf8Column ≤ 1_000_000_000)
+/-- Precondition of `LineIndex.clampedUTF8ByteOffset(start:endOffset:utf8Column:)`. -/
+def clampedUTF8ByteOffset_pre (start : Int64) (endOffset : Int64) (utf8Column : Int64) : Prop :=
+  (start ≥ 0) ∧ (start ≤ 1_000_000_000) ∧ (endOffset ≥ start) ∧ (endOffset ≤ 1_000_000_000) ∧ (utf8Column ≥ (-1_000_000)) ∧ (utf8Column ≤ 1_000_000_000)
 
-/-- Postcondition of `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
-def clampedUTF8ByteOffset_post (start : Int64) (end : Int64) (utf8Column : Int64) (result : Int64) : Prop :=
-  (result ≥ start) ∧ (result ≤ end)
+/-- Postcondition of `LineIndex.clampedUTF8ByteOffset(start:endOffset:utf8Column:)`. -/
+def clampedUTF8ByteOffset_post (start : Int64) (endOffset : Int64) (utf8Column : Int64) (result : Int64) : Prop :=
+  (result ≥ start) ∧ (result ≤ endOffset)
 
-/-- Executable Lean 4 model lifted from `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
-def clampedUTF8ByteOffset (start : Int64) (end : Int64) (utf8Column : Int64) : Int64 :=
-  let delta := (if (utf8Column > 1) then (utf8Column - 1) else 0); let span := (end - start); let bounded := (if (delta < span) then delta else span); (start + bounded)
+/-- Executable Lean 4 model lifted from `LineIndex.clampedUTF8ByteOffset(start:endOffset:utf8Column:)`. -/
+def clampedUTF8ByteOffset (start : Int64) (endOffset : Int64) (utf8Column : Int64) : Int64 :=
+  let delta := (if (utf8Column > 1) then (utf8Column - 1) else 0); let span := (endOffset - start); let bounded := (if (delta < span) then delta else span); (start + bounded)
 
-/-- Kernel-checked functional specification theorem for `LineIndex.clampedUTF8ByteOffset(start:end:utf8Column:)`. -/
-theorem clampedUTF8ByteOffset_spec (start : Int64) (end : Int64) (utf8Column : Int64) :
-    clampedUTF8ByteOffset_pre start end utf8Column → clampedUTF8ByteOffset_post start end utf8Column (clampedUTF8ByteOffset start end utf8Column) := by
+/-- Kernel-checked functional specification theorem for `LineIndex.clampedUTF8ByteOffset(start:endOffset:utf8Column:)`. -/
+theorem clampedUTF8ByteOffset_spec (start : Int64) (endOffset : Int64) (utf8Column : Int64) :
+    clampedUTF8ByteOffset_pre start endOffset utf8Column → clampedUTF8ByteOffset_post start endOffset utf8Column (clampedUTF8ByteOffset start endOffset utf8Column) := by
   unfold clampedUTF8ByteOffset_pre clampedUTF8ByteOffset_post clampedUTF8ByteOffset
   bv_decide
 
