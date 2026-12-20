@@ -17,7 +17,7 @@ carry the same list as a CycloneDX SBOM (`*.sbom.cdx.json`).
 | `projectkit` | 0.1.0 | `684036a8413e` | yes | MIT | <https://github.com/g-cqd/ProjectKit.git> |
 | `swift-argument-parser` | 1.8.2 | `6a52f3251125` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/apple/swift-argument-parser.git> |
 | `swift-asn1` | 1.7.6 | `811e7af3a182` | no | Apache-2.0 | <https://github.com/apple/swift-asn1.git> |
-| `swift-collections` | 1.7.6 | `88754449ab76` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/apple/swift-collections.git> |
+| `swift-collections` | 1.7.8 | `c423e344e9d8` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/apple/swift-collections.git> |
 | `swift-crypto` | 5.2.0 | `b0b1963823fe` | no | Apache-2.0 | <https://github.com/apple/swift-crypto.git> |
 | `swift-lmdb` | — | `7f4ee9451099` | no | OLDAP-2.8 | <https://github.com/swiftlang/swift-lmdb.git> |
 | `swift-subprocess` | 1.0.2 | `dbe21bd7dfd4` | yes | Apache-2.0 | <https://github.com/swiftlang/swift-subprocess.git> |
