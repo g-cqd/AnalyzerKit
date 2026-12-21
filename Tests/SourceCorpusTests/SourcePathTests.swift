@@ -1,9 +1,7 @@
+import AemiKernel
 import Foundation
 import SourceCorpus
-import Synchronization
 import Testing
-
-@testable import SourceCorpus
 
 @Suite struct SourcePathTests {
     @Test func `redundant dots and a parent round trip name the same file`() throws {
@@ -37,7 +35,7 @@ import Testing
             for index in 0..<60 { paths.append(try scratch.write("Module\(index % 3)/F\(index).swift")) }
             try scratch.link("Module0/Alias.swift", to: scratch.path("Module1/F1.swift"))
             paths.append(scratch.path("Module0/Alias.swift"))
-            let resolutions = Mutex(0)
+            let resolutions = Lock(0)
             let result = SourcePath.canonicalized(paths) { path in
                 resolutions.withLock { $0 += 1 }
                 return SourcePath.canonical(path)

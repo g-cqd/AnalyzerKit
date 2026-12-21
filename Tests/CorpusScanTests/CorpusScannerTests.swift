@@ -1,16 +1,14 @@
+import AemiKernel
 import CorpusScan
 import Foundation
 import SourceCorpus
-import Synchronization
 import Testing
-
-@testable import CorpusScan
 
 struct SampleFacts: Codable, Sendable, Equatable { var names: [String] }
 
 /// Counts extractions across the scan's concurrent tasks.
 final class Counter: Sendable {
-    private let storage = Mutex(0)
+    private let storage = Lock(0)
     func increment() { storage.withLock { $0 += 1 } }
     var value: Int { storage.withLock { $0 } }
 }

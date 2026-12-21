@@ -1,3 +1,4 @@
+internal import AemiKernel
 internal import AemiProcess
 internal import Subprocess
 internal import Synchronization
@@ -54,15 +55,15 @@ public enum BoundedProcess {
         public let outputTruncated: Bool
         /// The signal that ended the child, when one did; ``exitStatus`` is then 128 plus it. Tells a crash from a
         /// program that exits 134 itself.
-        public var terminationSignal: Int32? = nil
+        public var terminationSignal: Int32?
         /// The child's process id, which is also its session's id.
         public var processIdentifier: Int32 = 0
         /// Why the child was stopped by the run's monitor or memory limit; nil when it ended on its own.
-        public var stopReason: String? = nil
+        public var stopReason: String?
         /// Processes left in the child's session, or carrying its environment token, that were killed after it ended.
         public var reaped: [Int32] = []
         /// The usage of the child's session, sampled while it ran; nil when ``Options/sampling`` is off.
-        public var usage: SampledUsage? = nil
+        public var usage: SampledUsage?
 
         public var succeeded: Bool { exitStatus == 0 }
         public var standardOutputText: String { String(decoding: standardOutput, as: UTF8.self) }
@@ -128,15 +129,15 @@ public enum BoundedProcess {
         /// child has ended, wherever they are: a process started outside the session (a simulator's test host) when the
         /// entry was passed on to it. Unique per run. Apple platform binaries hide their environment; the session
         /// finds those.
-        public var environmentToken: String? = nil
+        public var environmentToken: String?
         public var deadlineClock = DeadlineClock.suspending
         /// Sample the session's usage at this interval; nil does not sample (``Result/usage`` is nil).
-        public var sampling: Duration? = nil
+        public var sampling: Duration?
         /// Stop the child when its session's footprint passes this many bytes (sampled at ``sampling``, or every
         /// 100 ms when that is nil). ``Result/stopReason`` then says so.
-        public var memoryLimitBytes: UInt64? = nil
+        public var memoryLimitBytes: UInt64?
         /// Called with each piece of output as it arrives, from the task reading it.
-        public var outputObserver: (@Sendable (OutputChunk) -> Void)? = nil
+        public var outputObserver: (@Sendable (OutputChunk) -> Void)?
         /// The scheduling class of the child and what it starts.
         public var priority = Priority.inherited
 
@@ -267,7 +268,7 @@ public enum BoundedProcess {
         // Processes started from a second before the launch on: the start times are whole microseconds on Darwin,
         // clock ticks on Linux.
         let since = microsecondsSince1970() - 1_000_000
-        let launched = Mutex<Int32?>(nil)
+        let launched = Lock<Int32?>(nil)
         let outcome: ExecutionResult<Collected, SequenceOutput, SequenceOutput>
         do {
             outcome = try await Subprocess.run(configuration, input: .none, output: .sequence, error: .sequence) {

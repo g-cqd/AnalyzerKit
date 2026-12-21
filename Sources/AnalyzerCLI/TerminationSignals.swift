@@ -1,5 +1,5 @@
+internal import AemiKernel
 internal import Dispatch
-internal import Synchronization
 
 #if canImport(Darwin)
     internal import Darwin
@@ -40,9 +40,9 @@ public enum TerminationSignals {
         cancellingOn signals: [Int32] = defaultSignals,
         _ operation: @Sendable @escaping () async throws -> T
     ) async throws -> T {
-        let received = Mutex<Int32?>(nil)
+        let received = Lock<Int32?>(nil)
         let queue = DispatchQueue(label: "analyzerkit.termination-signals")
-        let started = Mutex<Task<T, any Error>?>(nil)
+        let started = Lock<Task<T, any Error>?>(nil)
         var sources: [any DispatchSourceSignal] = []
         #if canImport(Darwin)
             var previous: [(Int32, sig_t?)] = []

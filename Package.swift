@@ -36,7 +36,7 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", from: "1.7.7"),
-        .package(url: "https://github.com/g-cqd/Aemi.git", from: "0.1.13"),
+        .package(url: "https://github.com/g-cqd/Aemi.git", from: "0.1.14"),
         .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
         .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
         .package(
@@ -47,7 +47,7 @@ let package = Package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
             from: "0.1.5"
         ),
-        .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.2.9"),
+        .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.2.12"),
         .package(url: "https://github.com/g-cqd/ProjectKit.git", from: "0.1.0"),
     ],
     targets: [
@@ -303,3 +303,18 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+let aemiLockTargets: Set<String> = [
+    "AnalyzerCLI", "ControlFlow", "CorpusScan", "IndexStoreSupport", "ProcessSupport",
+    "SourceCorpus", "Summaries", "CorpusScanTests", "IndexStoreSupportTests",
+    "ProcessSupportTests", "SourceCorpusTests", "SummariesTests",
+]
+for target in package.targets where aemiLockTargets.contains(target.name) {
+    let hasKernel = target.dependencies.contains {
+        if case .productItem(name: "AemiKernel", _, _, _) = $0 { return true }
+        return false
+    }
+    if !hasKernel {
+        target.dependencies.append(.product(name: "AemiKernel", package: "Aemi"))
+    }
+}

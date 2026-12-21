@@ -1,6 +1,6 @@
+import AemiKernel
 import AemiProcess
 import Foundation
-import Synchronization
 import Testing
 
 @testable import ProcessSupport
@@ -233,7 +233,7 @@ import Testing
     }
 
     @Test func `every piece of output reaches the observer`() async throws {
-        let seen = Mutex<[UInt8]>([])
+        let seen = Lock<[UInt8]>([])
         var options = BoundedProcess.Options()
         options.outputObserver = { chunk in
             if chunk.stream == .standardOutput { seen.withLock { $0 += chunk.bytes } }

@@ -1,7 +1,7 @@
+import AemiKernel
 import CorpusScan
 import Foundation
 import SourceCorpus
-import Synchronization
 import Testing
 
 // Darwin only: reading the current thread's stack size on Linux needs Glibc's `pthread_getattr_np`, a GNU extension
@@ -11,7 +11,7 @@ import Testing
 
     /// The smallest stack any extraction ran on.
     private final class SmallestStack: Sendable {
-        private let storage = Mutex(Int.max)
+        private let storage = Lock(Int.max)
         func record() {
             let size = unsafe pthread_get_stacksize_np(pthread_self())
             storage.withLock { $0 = min($0, size) }

@@ -351,6 +351,26 @@ public enum Catalog {
             passesValue: true,
             citation: "https://developer.apple.com/documentation/synchronization/mutex"
         ),
+        Exclusion(
+            "aemi-lock",
+            lockType: "Lock",
+            scoped: [
+                Symbol("Lock", "withLock", labels: ["_"]), Symbol("Lock", "withLockIfAvailable", labels: ["_"]),
+            ],
+            lock: .receiver,
+            passesValue: true,
+            citation: "https://github.com/g-cqd/Aemi"
+        ),
+        Exclusion(
+            "aemi-locked",
+            lockType: "Locked",
+            scoped: [
+                Symbol("Locked", "withLock", labels: ["_"]), Symbol("Locked", "withLockIfAvailable", labels: ["_"]),
+            ],
+            lock: .receiver,
+            passesValue: true,
+            citation: "https://github.com/g-cqd/Aemi"
+        ),
         pairedFunctions(
             "pthread-mutex",
             acquire: "pthread_mutex_lock",

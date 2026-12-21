@@ -1,6 +1,6 @@
+import AemiKernel
 import Foundation
 import IndexStoreSupport
-import Synchronization
 import Testing
 
 /// Freshness decided once per file for a session's life (roadmap 0053, ADR-0005): swift-search asked the database and the
@@ -12,14 +12,14 @@ extension IndexCoverage {
 @Suite struct IndexFreshnessTests {
     /// Counts the lookups a freshness check makes.
     final class Probe: Sendable {
-        let units = Mutex(0)
-        let stats = Mutex(0)
+        let units = Lock(0)
+        let stats = Lock(0)
         let built: Date
-        let modified: Mutex<[String: Date]>
+        let modified: Lock<[String: Date]>
 
         init(files: [String], built: Date = Date(timeIntervalSince1970: 1_000), modified: Date) {
             self.built = built
-            self.modified = Mutex(Dictionary(uniqueKeysWithValues: files.map { ($0, modified) }))
+            self.modified = Lock(Dictionary(uniqueKeysWithValues: files.map { ($0, modified) }))
         }
 
         var unitDate: @Sendable (String) -> Date? {

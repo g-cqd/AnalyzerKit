@@ -3,7 +3,6 @@ internal import AemiFileSystem
 internal import AemiIO
 internal import AemiKernel
 internal import AemiRuntime
-internal import Synchronization
 
 #if canImport(FoundationEssentials)
     internal import FoundationEssentials
@@ -234,7 +233,7 @@ public enum TreeSnapshot {
     }
 
     private final class Counter: Sendable {
-        private let count = Mutex(0)
+        private let count = Lock(0)
         func increment() { count.withLock { $0 += 1 } }
         var value: Int { count.withLock { $0 } }
     }

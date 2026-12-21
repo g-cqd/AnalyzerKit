@@ -1,4 +1,4 @@
-internal import Synchronization
+internal import AemiKernel
 
 #if canImport(FoundationEssentials)
     public import FoundationEssentials
@@ -15,7 +15,7 @@ internal import Synchronization
 public final class IndexFreshness: Sendable {
     private let unitDate: @Sendable (String) -> Date?
     private let modificationDate: @Sendable (String) -> Date?
-    private let known: Mutex<[String: Bool]>
+    private let known: Lock<[String: Bool]>
 
     /// - Parameters:
     ///   - coverage: the classification made when the store was opened.
@@ -31,7 +31,7 @@ public final class IndexFreshness: Sendable {
         var known: [String: Bool] = [:]
         known.reserveCapacity(coverage.files.count)
         for file in coverage.files { known[file.path] = file.coverage == .indexed }
-        self.known = Mutex(known)
+        self.known = Lock(known)
     }
 
     /// Whether `file` (canonical) has a unit at least as new as its last change.

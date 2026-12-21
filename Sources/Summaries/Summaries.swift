@@ -1,7 +1,7 @@
+import AemiKernel
 internal import Dispatch
 import Primitives
 import SwiftSyntax
-import Synchronization
 
 #if canImport(FoundationEssentials)
     import FoundationEssentials
@@ -339,9 +339,9 @@ func concurrentMap<Element, Result>(_ elements: [Element], _ body: (Element) -> 
 
 /// Results written by index from several threads, synchronized with `Synchronization.Mutex`.
 private final class Slots<Value>: @unchecked Sendable {
-    private let storage: Mutex<[UncheckedSendable<Value>?]>
+    private let storage: Lock<[UncheckedSendable<Value>?]>
 
-    init(count: Int) { storage = Mutex(Array(repeating: nil, count: count)) }
+    init(count: Int) { storage = Lock(Array(repeating: nil, count: count)) }
 
     func set(_ index: Int, _ value: Value) {
         let wrapped = UncheckedSendable(value)

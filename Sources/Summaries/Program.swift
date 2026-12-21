@@ -1,3 +1,4 @@
+import AemiKernel
 import Primitives
 public import ProjectModel
 import SwiftParser

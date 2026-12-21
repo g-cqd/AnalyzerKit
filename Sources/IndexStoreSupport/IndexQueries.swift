@@ -1,7 +1,7 @@
 #if canImport(IndexStoreDB)
     public import IndexStoreDB
     import SourceCorpus
-    import Synchronization
+    import AemiKernel
 
     #if canImport(FoundationEssentials)
         internal import FoundationEssentials
@@ -57,7 +57,7 @@
 
         public let database: IndexStoreDB
         /// Each recorded spelling of a path, canonical.
-        private let spellings = Mutex<[String: String]>([:])
+        private let spellings = Lock<[String: String]>([:])
 
         public init(database: IndexStoreDB) {
             self.database = database
