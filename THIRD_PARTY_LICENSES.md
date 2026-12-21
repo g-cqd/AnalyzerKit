@@ -10,8 +10,8 @@ carry the same list as a CycloneDX SBOM (`*.sbom.cdx.json`).
 | Package | Version | Revision | Direct | License | Source |
 | --- | --- | --- | --- | --- | --- |
 | `aemi` | 0.1.13 | `8ff2d82f7f97` | yes | MIT | <https://github.com/g-cqd/Aemi.git> |
-| `aemijson` | 0.2.9 | `eaa5f84bbc61` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
-| `aemiprotobuf` | 0.1.3 | `0429f5147888` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
+| `aemijson` | 0.2.10 | `d2c069edb9d4` | yes | MIT | <https://github.com/g-cqd/AemiJSON.git> |
+| `aemiprotobuf` | 0.1.5 | `10926b700563` | yes | MIT | <https://github.com/g-cqd/AemiProtobuf.git> |
 | `aemiregex` | 0.1.2 | `9fd96954b941` | no | MIT | <https://github.com/g-cqd/AemiRegex.git> |
 | `indexstore-db` | — | `0390867818c2` | yes | Apache-2.0 WITH Swift-exception | <https://github.com/swiftlang/indexstore-db.git> |
 | `projectkit` | 0.1.0 | `684036a8413e` | yes | MIT | <https://github.com/g-cqd/ProjectKit.git> |
