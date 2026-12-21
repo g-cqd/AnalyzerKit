@@ -1,7 +1,8 @@
 import AemiKernel
 import Foundation
-import SourceCorpus
 import Testing
+
+@testable import SourceCorpus
 
 @Suite struct SourcePathTests {
     @Test func `redundant dots and a parent round trip name the same file`() throws {

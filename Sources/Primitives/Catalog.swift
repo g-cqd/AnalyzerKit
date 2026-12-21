@@ -351,6 +351,7 @@ public enum Catalog {
             passesValue: true,
             citation: "https://developer.apple.com/documentation/synchronization/mutex"
         ),
+        // @dl:disable near-clone -- Lock and Locked share the Mutex scoped-lock shape
         Exclusion(
             "aemi-lock",
             lockType: "Lock",
@@ -361,6 +362,7 @@ public enum Catalog {
             passesValue: true,
             citation: "https://github.com/g-cqd/Aemi"
         ),
+        // @dl:disable near-clone -- Locked is the copyable reference counterpart to Lock
         Exclusion(
             "aemi-locked",
             lockType: "Locked",

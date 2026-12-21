@@ -1,8 +1,9 @@
 import AemiKernel
-import CorpusScan
 import Foundation
 import SourceCorpus
 import Testing
+
+@testable import CorpusScan
 
 struct SampleFacts: Codable, Sendable, Equatable { var names: [String] }
 
