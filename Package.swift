@@ -37,8 +37,8 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
         .package(url: "https://github.com/apple/swift-collections.git", from: "1.7.7"),
         .package(url: "https://github.com/g-cqd/Aemi.git", from: "0.1.14"),
-        .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.2", traits: []),
-        .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.0"),
+        .package(url: "https://github.com/swiftlang/swift-subprocess.git", exact: "1.0.3", traits: []),
+        .package(url: "https://github.com/apple/swift-system.git", exact: "1.9.1"),
         .package(
             url: "https://github.com/swiftlang/indexstore-db.git",
             revision: "0390867818c28241af4650eb4ef29af5669335a3"
