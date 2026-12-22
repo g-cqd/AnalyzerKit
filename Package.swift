@@ -45,7 +45,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/g-cqd/AemiProtobuf.git",
-            from: "0.1.5"
+            from: "0.1.6"
         ),
         .package(url: "https://github.com/g-cqd/AemiJSON.git", from: "0.2.12"),
         .package(url: "https://github.com/g-cqd/ProjectKit.git", from: "0.1.0"),
